@@ -1,6 +1,6 @@
 // 高次元SNS リラ: ひろば・星・トーク・プロフィール
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
-import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "../config.js";
 import { EMOJIS, createStrokeEditor, renderEmojiAura, hslToHex } from "./aura.js";
 import { TEMPLATES, recognize, drawStamp, FACES, DECOS, BORDERS } from "./stamp.js";
 import { A as ART, lookOf, ufo, starBadge, alien, starArt, markArt, growArt, partArt, SKINS, HEAD_COUNT, BODY_COUNT, UFO_COUNT, FACE_COUNT, HANDS, BACKS } from "./lila.js";
@@ -182,7 +182,7 @@ async function boot() {
   });
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("../sw.js").catch(() => {});
   }
 
   supabase.auth.onAuthStateChange((_event, session) => {
@@ -436,7 +436,7 @@ function logo() {
   sp.setAttribute("fill", "#f1d480");
   star.append(sp);
   return h("div", { class: "logo" },
-    h("img", { class: "logo-icon", src: "apple-touch-icon.png", alt: "" }),
+    h("img", { class: "logo-icon", src: "../apple-touch-icon.png", alt: "" }),
     h("div", { class: "logo-word" },
       spread("高次元SNSリラ", "l1"),
       h("h1", { class: "logo-name", "aria-label": "高次元SNS リラ 声と色でつながる場所" }, "Lila", star),
@@ -1414,7 +1414,7 @@ function tabbar(active) {
 function brandbar() {
   return h("div", { class: "brandbar" },
     h("a", { class: "brand", href: "#/", "aria-label": "リラ ひろばへ" },
-      h("img", { class: "brand-icon", src: "apple-touch-icon.png", alt: "" }),
+      h("img", { class: "brand-icon", src: "../apple-touch-icon.png", alt: "" }),
       h("span", { class: "brand-word" }, "Lila")),
     h("button", { class: "me-btn", type: "button", "aria-label": "わたしのページ", onclick: () => { location.hash = "#/me"; } }, avatar(S.me, 40)));
 }
