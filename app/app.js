@@ -1513,10 +1513,8 @@ function composer(club) {
 
 function postCard(p) {
   const who = personById(p.author_id);
-  const lights = p.lights || [];
-  const mine = lights.includes(S.me.id);
   const club = p.club_id ? SOC.clubs.find((c) => c.id === p.club_id) : null;
-  const glowColor = lights.length ? colorsOf(personById(lights[lights.length - 1]))[0] : null;
+  const glowColor = null;
 
   let media = null;
   const sticker = p.kind === "sticker" && /^sp(0[1-9]|1[0-6])$/.test(p.body || "");
@@ -1532,20 +1530,6 @@ function postCard(p) {
     if (p.kind === "photo") img.addEventListener("click", () => openViewer(p.file_path, "media"));
     media = img;
   }
-
-  const lightBtn = h("button", { class: "light-btn" + (mine ? " on" : ""), type: "button", "aria-pressed": String(mine) }, mine ? "光をおくった" : "光をおくる");
-  lightBtn.addEventListener("click", async () => {
-    lightBtn.disabled = true;
-    const q = mine
-      ? supabase.from("post_lights").delete().eq("post_id", p.id).eq("user_id", S.me.id)
-      : supabase.from("post_lights").insert({ post_id: p.id, user_id: S.me.id });
-    const { error } = await q;
-    if (!error && !mine) addPoint("react", p.id);
-    lightBtn.disabled = false;
-    if (error) return toast("光をおくれませんでした: " + jpError(error));
-    p.lights = mine ? lights.filter((x) => x !== S.me.id) : [...lights, S.me.id];
-    card.replaceWith(postCard(p));
-  });
 
   const del = p.author_id === S.me.id
     ? h("button", { class: "mini-link", type: "button", onclick: async () => {
@@ -1568,10 +1552,6 @@ function postCard(p) {
     media,
     postReactions(p, () => card.replaceWith(postCard(p))),
     h("div", { class: "post-foot" },
-      lightBtn,
-      h("div", { class: "dots", "aria-label": lights.length + "人の光" },
-        lights.slice(-8).map((id) => h("i", { style: `background:${colorsOf(personById(id))[0]}`, title: personById(id).name }))),
-      lights.length ? h("span", { class: "post-time" }, lights.length + "人の色がとどいています") : null,
       h("span", { style: "flex:1" }),
       del));
   return card;
@@ -2548,11 +2528,13 @@ async function showClubTree(cid) {
   } }, input, add) : "";
   const draw = () => {
     const done = seeds.filter((x) => x.done).length;
-    const k = Math.min(1, done / 12); // 12こ咲くと、いちばん大きな木
+    // かなった数で、木が5段階に育つ(0こ=芽、1こ〜=苗、3こ〜=若木、6こ〜=しげった木、10こ〜=花と実の木)
+    const stage = done >= 10 ? 5 : done >= 6 ? 4 : done >= 3 ? 3 : done >= 1 ? 2 : 1;
+    const nextAt = [1, 3, 6, 10][stage - 1];
     tree.replaceChildren(
-      h("img", { class: "tree-img", src: ART("pl01"), alt: "", style: `width:${70 + k * 130}px` }),
+      h("img", { class: "tree-img", src: ART("tr" + pad(stage)), alt: `みんなの木(${stage}だんかいめ)`, style: `height:${[46, 86, 130, 170, 200][stage - 1]}px` }),
       ...seeds.filter((x) => !x.done).slice(0, 8).map((x, i) => h("img", { class: "tree-seed", src: ART("pl" + pad(9 + (i % 4))), alt: "", style: `left:${12 + (i * 11) % 78}%;width:34px` })),
-      h("div", { class: "tree-cap" }, done ? `${done}このたねが、花ひらいたよ` : "たねをまいて、かなったら「かなった！」をおしてね"));
+      h("div", { class: "tree-cap" }, (done ? `${done}このたねが、かなったよ。` : "たねをまいて、かなったら「かなった！」をおしてね。") + (stage < 5 ? `あと${nextAt - done}こで、木がそだつよ` : "りっぱな木になったね")));
     list.replaceChildren(...(seeds.length ? seeds.map((sd) => h("div", { class: "panel seed" + (sd.done ? " done" : "") },
       h("div", { class: "seed-main" }, h("b", {}, sd.title), h("span", { class: "post-time" }, personById(sd.user_id).name + "　" + listTime(sd.created_at))),
       joined ? h("button", { class: sd.done ? "secondary small" : "primary small", type: "button", "aria-pressed": String(!!sd.done), onclick: async () => {
