@@ -107,9 +107,13 @@ export function alien(look, w) {
 }
 
 // UFOに乗った宇宙人。W は横幅
-export function ufo(look, W) {
+export function ufo(look, W, aura) {
   const H = W * UFR[look.ufo], a = "uf" + p2(look.ufo);
-  const inn = el("div", { class: "lila-ufo-in" }, pic(a, { class: "base" }));
+  const inn = el("div", { class: "lila-ufo-in" });
+  // 今日のきもち: 色がオーラになり、マークがそばに浮かぶ
+  if (aura && aura.color) inn.append(el("div", { class: "lila-aura", style: `background:radial-gradient(closest-side,${aura.color}cc 0%,${aura.color}55 55%,transparent 100%)` }));
+  if (aura && aura.mark) inn.append(pic("mk" + p2(aura.mark), { class: "lila-mk", style: `width:${W * 0.28}px` }));
+  inn.append(pic(a, { class: "base" }));
   const aw = W * .66, ah = aw * 270 / 204, cut = H * .52, lift = Math.max(0, ah * .7 - cut) + 2;
   const seat = el("div", { class: "seat", style: `top:${-lift}px;height:${lift + cut}px` });
   const av = alien(look, aw);
@@ -124,3 +128,18 @@ export function starBadge(n) {
   if (!n) return null;
   return el("span", { class: "lila-bdg", "aria-label": `未読${n}件` }, n > 99 ? "99+" : String(n));
 }
+
+// 星の絵(テーマ12種)。星ごとに決まった絵を出す
+export function starArt(club) {
+  let n = Number.isInteger(club && club.theme) && club.theme >= 1 && club.theme <= 12 ? club.theme : 0;
+  if (!n) {
+    const id = String((club && club.id) || "");
+    let x = 7;
+    for (let i = 0; i < id.length; i++) x = (x * 31 + id.charCodeAt(i)) >>> 0;
+    n = (x % 12) + 1;
+  }
+  return A("th" + p2(n));
+}
+export const markArt = (n) => A("mk" + p2(n));
+export const growArt = (lv) => A("st" + p2(Math.max(1, Math.min(10, lv))));
+export const partArt = (kind, n, skin) => (kind === "ufo" ? pic("uf" + p2(n)) : kind === "ex" ? pic("fx" + p2(n)) : skinImg((kind === "h" ? "h" : "b") + p2(n), skin));

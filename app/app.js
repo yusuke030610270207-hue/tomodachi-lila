@@ -1,12 +1,13 @@
-// 高次元SNS リラ: ひろば・部活・トーク・プロフィール
+// 高次元SNS リラ: ひろば・星・トーク・プロフィール
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
 import { EMOJIS, createStrokeEditor, renderEmojiAura, hslToHex } from "./aura.js";
 import { TEMPLATES, recognize, drawStamp, FACES, DECOS, BORDERS } from "./stamp.js";
-import { A as ART, lookOf, ufo, starBadge } from "./lila.js";
+import { A as ART, lookOf, ufo, starBadge, alien, starArt, markArt, growArt, partArt, SKINS, HEAD_COUNT, BODY_COUNT, UFO_COUNT, FACE_COUNT } from "./lila.js";
+import { COLORS, CORDER, MOODS, MOOD, SOUNDS, playSound, need, LVT, titleOf } from "./lila-data.js";
 import { analyzeVoice, paintVoice, startRecording, decodeAudio, playBuffer } from "./voice.js";
 
-const APP_VERSION = "2.0(ひろば・部活・プロフィール)";
+const APP_VERSION = "3.0(銀河・きせかえ・今日のきもち・星あつめ)";
 
 const app = document.getElementById("app");
 const configured = /^https:\/\/[^\s]+\.supabase\.co/.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20;
@@ -219,7 +220,7 @@ async function onUserChange() {
     if (error) throw error;
     S.me = me;
     S.lastRead = readLastRead();
-    await Promise.all([loadPeople(), loadConvs()]);
+    await Promise.all([loadPeople(), loadConvs(), loadPoints()]);
     subscribeRealtime();
     syncPush();
     route();
@@ -306,6 +307,7 @@ function previewOf(m) {
   if (m.kind === "text") return m.body || "";
   if (m.kind === "image") return m.body === "aura" ? "今日のイメージを送りました" : m.body === "stamp" ? "スタンプを送りました" : "画像を送りました";
   if (m.kind === "voice") return "音声メッセージ";
+  if (m.kind === "stamp") return "スタンプを送りました";
   return "ファイルを送りました";
 }
 
@@ -403,12 +405,15 @@ function route() {
   if (a === "aura" && b) return showAura(b);
   if (a === "stamp" && b) return showStamp(b);
   if (a === "talks") return showList();
+  if (a === "feed") return showHome();
+  if (a === "today") return showToday();
+  if (a === "closet") return showCloset();
   if (a === "clubs") return b ? showClub(b) : showClubs();
   if (a === "u" && b) return showProfile(b);
   if (a === "me") return b === "edit" ? showProfileEdit() : showProfile(S.me.id);
   if (a === "new") return showNew();
   if (a === "settings") return showSettings();
-  return showHome();
+  return showGalaxy();
 }
 
 /* ---------- ログイン ---------- */
@@ -523,6 +528,9 @@ function sayNode(c, k) {
     img.className = "say-img" + (m.body === "stamp" ? " stamp" : "");
     signedUrl(m.file_path).then((u) => { if (u) img.src = u; });
     inner = img;
+  } else if (m.kind === "stamp" && /^sp(0[1-9]|1[0-6])$/.test(m.body || "")) {
+    big = true;
+    inner = h("img", { class: "say-img stamp", src: ART(m.body), alt: "スタンプ", style: `height:${S0}px` });
   } else if (m.kind === "voice") {
     big = true;
     inner = h("span", { class: "vmark", style: `height:${S0 * 0.6}px` },
@@ -537,12 +545,12 @@ function sayNode(c, k) {
 
 // おはなしの相手の絵: 1対1はUFOがひとつ、グループはUFOが集まる
 function talkIcon(c, W) {
-  if (c.kind !== "group") return ufo(lookOf(partnerOf(c)), W);
+  if (c.kind !== "group") return ufoOf(partnerOf(c), W);
   const others = c.members.filter((p) => p.id !== S.me.id).slice(0, 3);
   const box = h("div", { class: "ufo-group", style: `width:${W * 1.5}px;height:${W * 1.05}px` });
   [[50, 30], [27, 66], [73, 66]].forEach(([x, y], i) => {
     if (!others[i]) return;
-    const u = ufo(lookOf(others[i]), W * 0.6);
+    const u = ufoOf(others[i], W * 0.6);
     u.style.cssText += `;position:absolute;left:${x}%;top:${y}%;transform:translate(-50%,-50%)`;
     u.firstChild.style.animationDelay = `${-i * 0.9}s`;
     box.append(u);
@@ -728,6 +736,23 @@ async function showChat(cid) {
     }
   });
 
+  // リラのスタンプ: えらぶ → 「これをおくる？」でたしかめてから送る
+  let picked = "";
+  const pendImg = h("img", { alt: "えらんだスタンプ" });
+  const pend = h("div", { class: "stamp-pend", hidden: true }, pendImg, h("span", {}, "これをおくる？"),
+    h("button", { class: "secondary small", type: "button", onclick: () => { pend.hidden = true; } }, "やめる"),
+    h("button", { class: "primary small", type: "button", onclick: async () => {
+      pend.hidden = true; tray.hidden = true;
+      const { data, error } = await supabase.from("messages").insert({ conversation_id: conv.id, sender_id: S.me.id, kind: "stamp", body: picked }).select().single();
+      if (error) return toast("送れませんでした: " + jpError(error));
+      addPoint("send", data.id); addPoint("talk", conv.id);
+      onNewMessage(data);
+    } }, "おくる"));
+  const tray = h("div", { class: "stamp-tray", hidden: true }, Array.from({ length: 16 }, (_, i) => {
+    const key = "sp" + pad(i + 1);
+    return h("button", { type: "button", "aria-label": "スタンプ" + (i + 1), onclick: () => { picked = key; pendImg.src = ART(key); pend.hidden = false; } }, h("img", { src: ART(key), alt: "", loading: "lazy" }));
+  }));
+
   const form = h("form", {
     class: "composer",
     onsubmit: async (e) => {
@@ -740,6 +765,7 @@ async function showChat(cid) {
         .insert({ conversation_id: conv.id, sender_id: S.me.id, kind: "text", body })
         .select()
         .single();
+      if (!error && data) { addPoint("send", data.id); addPoint("talk", conv.id); }
       if (error) {
         input.value = body;
         return toast("送れませんでした: " + error.message);
@@ -748,6 +774,7 @@ async function showChat(cid) {
       input.focus();
     },
   }, imgBtn, fileIn,
+  h("button", { class: "icon-btn", type: "button", "aria-label": "リラのスタンプ", onclick: () => { tray.hidden = !tray.hidden; pend.hidden = true; } }, h("img", { src: ART("sp01"), alt: "", style: "width:30px" })),
   iconBtn("今日のイメージを作る", ICON.sparkle, () => { location.hash = "#/aura/" + conv.id; }),
   iconBtn("スタンプを作る", ICON.stamp, () => { location.hash = "#/stamp/" + conv.id; }),
   input, sendBtn);
@@ -758,9 +785,10 @@ async function showChat(cid) {
   },
   h("div", { class: "topbar" },
     iconBtn("もどる", ICON.back, () => { location.hash = "#/talks"; }),
-    avatar(conv.kind === "group" ? { name: convName(conv) } : partner, 42),
+    conv.kind === "group" ? avatar({ name: convName(conv) }, 42) : h("div", { class: "top-ufo" }, ufoOf(partner, 46)),
     h("h2", {}, convName(conv))),
   scroll,
+  pend, tray,
   form));
 
   const { data, error } = await supabase
@@ -818,6 +846,8 @@ function renderMessage(m) {
     img.addEventListener("click", () => openViewer(m.file_path));
     signedUrl(m.file_path).then((u) => { if (u) img.src = u; });
     content = h("div", { class: "pic-wrap" + (isAura ? " aura" : isStamp ? " stamp" : "") }, img);
+  } else if (m.kind === "stamp" && /^sp(0[1-9]|1[0-6])$/.test(m.body || "")) {
+    content = h("div", { class: "pic-wrap stamp" }, h("img", { class: "pic lila-stamp", src: ART(m.body), alt: "スタンプ" }));
   } else {
     content = h("div", { class: "bubble" }, m.body || previewOf(m));
   }
@@ -1086,7 +1116,7 @@ function pushBanner() {
 }
 
 /* ================================================================== */
-/* ステップ2: ひろば・部活・プロフィール・スタンプ                         */
+/* ステップ2: ひろば・星・プロフィール・スタンプ                         */
 /* ================================================================== */
 
 /* ---------- 色 ---------- */
@@ -1144,12 +1174,12 @@ function missingTable(err) {
 function notReadyPanel() {
   return h("div", { class: "panel" },
     h("h3", {}, "準備中です"),
-    h("p", {}, "ひろばと部活のデータの置き場が、まだ作られていません。管理している人が SETUP.md の「ステップ2」を済ませると使えるようになります。"));
+    h("p", {}, "ひろばと星のデータの置き場が、まだ作られていません。管理している人が SETUP.md の「ステップ2」を済ませると使えるようになります。"));
 }
 
 /* ---------- 画面の共通部品 ---------- */
 
-const TABS = [["home", "ひろば", "#/"], ["clubs", "部活", "#/clubs"], ["talks", "おはなし", "#/talks"], ["me", "わたし", "#/me"]];
+const TABS = [["talks", "おはなし", "#/talks"], ["galaxy", "銀河", "#/"], ["home", "つぶやき", "#/feed"], ["me", "じぶん", "#/me"]];
 
 function tabbar(active) {
   const unread = S.convs.reduce((sum, c) => sum + c.unread, 0);
@@ -1215,7 +1245,7 @@ ${[[338, 96, 6], [150, 160, 4.5], [96, 44, 4]].map((s) => sp(s[0], s[1], s[2], "
   return wrap;
 }
 
-/* ---------- データ(ひろば・部活) ---------- */
+/* ---------- データ(ひろば・星) ---------- */
 
 const SOC = { clubs: [], members: [], progress: [], loaded: false, ready: true };
 
@@ -1267,6 +1297,7 @@ async function loadPosts(filter) {
 
 async function createPost(fields) {
   const { error } = await supabase.from("posts").insert({ author_id: S.me.id, ...fields });
+  if (!error) addPoint("post", newId());
   if (error) throw error;
 }
 
@@ -1354,6 +1385,7 @@ function postCard(p) {
       ? supabase.from("post_lights").delete().eq("post_id", p.id).eq("user_id", S.me.id)
       : supabase.from("post_lights").insert({ post_id: p.id, user_id: S.me.id });
     const { error } = await q;
+    if (!error && !mine) addPoint("react", p.id);
     lightBtn.disabled = false;
     if (error) return toast("光をおくれませんでした: " + jpError(error));
     p.lights = mine ? lights.filter((x) => x !== S.me.id) : [...lights, S.me.id];
@@ -1400,7 +1432,7 @@ async function showHome() {
   S.view = { name: "home" };
   const nav = S.nav;
   const body = h("div", { class: "feed-wrap" }, h("div", { class: "empty" }, "読み込んでいます"));
-  setScreen(tabScreen("home", hero(), pageTitle("ひろば", "気持ちや、やってみたいことを置く場所"), pushBanner(), composer(null), body));
+  setScreen(tabScreen("home", pageTitle("つぶやき", "気持ちや、やってみたいことを、ぽつりと置く場所"), pushBanner(), composer(null), body));
   try {
     if (!SOC.loaded) await loadClubs();
     const posts = await loadPosts();
@@ -1411,7 +1443,7 @@ async function showHome() {
   }
 }
 
-/* ---------- 部活 ---------- */
+/* ---------- 星 ---------- */
 
 function clubBar(c) {
   const contrib = clubContrib(c.id);
@@ -1428,12 +1460,15 @@ async function showClubs() {
   S.view = { name: "clubs" };
   const nav = S.nav;
   const body = h("div", { class: "feed" }, h("div", { class: "empty" }, "読み込んでいます"));
-  setScreen(tabScreen("clubs", pageTitle("部活", "同じ「すき」や目標であつまる場所"), body));
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/"; }), h("h2", {}, "星をさがす")),
+    h("div", { class: "page" }, pageTitle("星をさがす", "同じ「すき」や目標であつまる場所"), body),
+    tabbar("galaxy")));
   try {
     await loadClubs();
     if (nav !== S.nav) return;
     if (!SOC.ready) return body.replaceChildren(notReadyPanel());
-    const name = h("input", { type: "text", maxLength: 40, placeholder: "部活の名前（例：星をながめる会）", "aria-label": "部活の名前" });
+    const name = h("input", { type: "text", maxLength: 40, placeholder: "星の名前（例：星をながめる会）", "aria-label": "星の名前" });
     const goal = h("input", { type: "text", maxLength: 80, placeholder: "いっしょの目標（例：星空を20回みる）", "aria-label": "いっしょの目標" });
     const target = h("input", { type: "number", min: 1, max: 1000, value: 20, "aria-label": "目標の数" });
     const unit = h("input", { type: "text", maxLength: 4, value: "回", "aria-label": "単位" });
@@ -1457,15 +1492,16 @@ async function showClubs() {
           const { data, error } = await supabase.from("clubs").insert({
             name: name.value.trim(), goal: goal.value.trim() || "これから決める",
             target: Math.max(1, Math.min(1000, parseInt(target.value, 10) || 20)), unit: unit.value.trim() || "回",
-            description: `${S.me.name}がつくった部活`, created_by: S.me.id,
+            description: `${S.me.name}がつくった星`, created_by: S.me.id,
           }).select().single();
           make.disabled = false;
           if (error) return toast("つくれませんでした: " + jpError(error));
+          addPoint("make", data.id, 3);
           SOC.loaded = false;
           location.hash = "#/clubs/" + data.id;
         },
       },
-      h("h3", {}, "あたらしい部活をつくる"),
+      h("h3", {}, "あたらしい星をつくる"),
       h("div", { class: "field" }, name),
       h("div", { class: "field" }, goal),
       h("div", { class: "field-row" }, h("label", {}, "目標の数", target), h("label", {}, "単位", unit)),
@@ -1480,9 +1516,9 @@ async function showClub(cid) {
   const nav = S.nav;
   const body = h("div", { class: "feed" }, h("div", { class: "empty" }, "読み込んでいます"));
   setScreen(h("div", { class: "screen" },
-    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/clubs"; }), h("h2", {}, "部活")),
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/"; }), h("h2", {}, "星")),
     h("div", { class: "page" }, body),
-    tabbar("clubs")));
+    tabbar("galaxy")));
   try {
     await loadClubs();
     if (nav !== S.nav) return;
@@ -1499,6 +1535,7 @@ async function showClub(cid) {
       if (clubDone(c.id) >= c.target) return toast("目標に届いています🎉");
       plus.disabled = true;
       const { error } = await supabase.from("club_progress").insert({ club_id: c.id, user_id: S.me.id, amount: 1 });
+      if (!error) addPoint("stamp", c.id + ":" + todayKey());
       plus.disabled = false;
       if (error) return toast("記録できませんでした: " + jpError(error));
       SOC.loaded = false;
@@ -1511,6 +1548,7 @@ async function showClub(cid) {
         ? supabase.from("club_members").delete().eq("club_id", c.id).eq("user_id", S.me.id)
         : supabase.from("club_members").insert({ club_id: c.id, user_id: S.me.id });
       const { error } = await q;
+      if (!error && !joined) addPoint("join", c.id);
       joinBtn.disabled = false;
       if (error) return toast("できませんでした: " + jpError(error));
       SOC.loaded = false;
@@ -1520,7 +1558,9 @@ async function showClub(cid) {
     const mix = members.length ? members.slice(0, 3).map((id) => colorsOf(personById(id))[0]) : colorsOf(S.me);
     body.replaceChildren(
       h("section", { class: "panel club-head", style: `background:${softGradient(mix.length >= 2 ? mix : [mix[0], mix[0]], 0.7)}` },
+        h("img", { class: "club-star", src: starArt(c), alt: "" }),
         h("h1", { class: "club-title" }, c.name),
+        h("div", { class: "club-grow" }, h("img", { src: growArt(1 + Math.floor(9 * Math.min(1, clubDone(c.id) / Math.max(1, c.target)))), alt: "" }), h("span", {}, `星のそだちぐあい Lv${1 + Math.floor(9 * Math.min(1, clubDone(c.id) / Math.max(1, c.target)))}`)),
         c.description ? h("p", {}, c.description) : null),
       h("section", { class: "panel" },
         h("h3", {}, "いっしょの目標"),
@@ -1533,7 +1573,7 @@ async function showClub(cid) {
       h("section", { class: "panel" },
         h("div", { class: "club-foot" }, memberFaces(members, 34), h("span", { class: "post-time" }, members.length + "人"), h("span", { style: "flex:1" }), joinBtn)),
       joined ? composer(c.id) : null,
-      h("h3", { class: "section-title" }, posts.length ? "この部活の投稿" : "まだ投稿がありません"),
+      h("h3", { class: "section-title" }, posts.length ? "この星の投稿" : "まだ投稿がありません"),
       ...posts.map(postCard));
   } catch (err) {
     if (nav === S.nav) body.replaceChildren(h("div", { class: "empty" }, "読み込めませんでした: " + jpError(err)));
@@ -1551,24 +1591,50 @@ async function showProfile(uid) {
   const p = personById(uid);
   const cols = colorsOf(p);
   const body = h("div", { class: "feed" });
+  const td = todayOf(p);
+  const lvBox = h("div", { class: "lv-box" });
+  const drawLv = (pts) => {
+    const lv = levelOf(pts);
+    const next = lv >= 50 ? null : LVT[lv] - pts;
+    const base = LVT[lv - 1];
+    const span = lv >= 50 ? 1 : LVT[lv] - base;
+    lvBox.replaceChildren(
+      h("div", { class: "lv-line" }, h("b", {}, "Lv" + lv), h("span", { class: "lv-title" }, titleOf(lv))),
+      h("div", { class: "lv-bar", role: "img", "aria-label": `あつめた星 ${pts}こ` }, h("i", { style: `width:${Math.round(Math.min(1, (pts - base) / span) * 100)}%` })),
+      h("div", { class: "lv-sub" }, `あつめた星 ${pts}こ` + (next == null ? "" : `　つぎのレベルまで あと${next}こ`)));
+  };
+  drawLv(mine ? S.points : 0);
+  if (!mine) loadPointsOf(uid).then((n) => { if (nav === S.nav) drawLv(n); });
 
   const head = h("section", { class: "panel profile-head", style: `background:${softGradient(cols, 0.55)}` },
-    avatar(p, 108),
+    h("div", { class: "me-ufo", style: `background-image:url(${ART("sky", "jpg")})` }, ufoOf(p, 150)),
     h("h1", { class: "profile-name" }, p.name || "(名前なし)"),
-    h("div", { class: "profile-label" }, "すきな色"),
-    h("div", { class: "swatch-row" }, cols.map((c) => h("i", { class: "swatch", style: `background:${c}` }))),
+    lvBox,
+    td ? h("div", { class: "today-card" },
+      h("div", { class: "today-label" }, "今日のきもち"),
+      h("div", { class: "today-row" },
+        td.color ? h("i", { class: "cdot", style: `background:${COLORS[td.color - 1]}` }) : null,
+        td.mark ? h("img", { src: markArt(MOOD(td.mark)[2]), alt: MOOD(td.mark)[1], class: "today-mk" }) : null,
+        td.mark ? h("span", {}, MOOD(td.mark)[1]) : null,
+        Number.isInteger(td.sound) && SOUNDS[td.sound] ? h("button", { class: "sound-chip", type: "button", onclick: () => playSound(td.sound) }, "♪ " + SOUNDS[td.sound][0]) : null),
+      td.word ? h("p", { class: "today-word" }, td.word) : null) : (mine ? h("p", { class: "today-none" }, "今日のきもちは、まだえらんでいないよ") : null),
     mine
       ? h("div", { class: "make-row" },
-        h("button", { class: "primary small", type: "button", onclick: () => { location.hash = "#/me/edit"; } }, "プロフィールを編集"),
+        h("button", { class: "primary small", type: "button", onclick: () => { location.hash = "#/today"; } }, "今日のきもち"),
+        h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/closet"; } }, "きせかえ部屋"),
+        h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/me/edit"; } }, "プロフィール"),
         h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/settings"; } }, "設定"))
-      : h("button", { class: "primary small", type: "button", onclick: () => startDm(p.id) }, "トークする"));
+      : h("button", { class: "primary small", type: "button", onclick: () => startDm(p.id) }, "おはなしする"));
 
   const likes = Array.isArray(p.likes) ? p.likes : [];
+  const extras = Array.isArray(p.extras) ? p.extras.filter((x) => x && x.label && x.value) : [];
+  const rows = [["じこしょうかい", p.intro], ["いまやっていること", p.doing], ["こんなことしたい", p.together], ["こんな仲間を探している", p.want_friend], ["すきな食べもの", p.fav_food], ["ゆめ", p.dream], ...extras.map((x) => [x.label, x.value])].filter((r) => r[1]);
   const about = h("section", { class: "panel" },
+    h("h3", {}, "すきな色"),
+    h("div", { class: "swatch-row" }, cols.map((c) => h("i", { class: "swatch", style: `background:${c}` }))),
     h("h3", {}, "すきなこと"),
-    likes.length ? h("div", { class: "chips-row" }, likes.map((l) => h("span", { class: "tag" }, l))) : h("p", {}, mine ? "まだ書いていません。編集から足せます" : "まだ書いていません"),
-    h("h3", {}, "ゆめ"),
-    h("p", {}, p.dream || (mine ? "まだ書いていません。編集から足せます" : "まだ書いていません")));
+    likes.length ? h("div", { class: "chips-row" }, likes.map((l) => h("span", { class: "tag" }, l))) : h("p", {}, mine ? "まだ書いていません。「プロフィール」から足せます" : "まだ書いていません"),
+    ...rows.flatMap(([label, value]) => [h("h3", {}, label), h("p", { class: "pre" }, value)]));
 
   const screen = mine
     ? tabScreen("me", head, about, body)
@@ -1586,7 +1652,7 @@ async function showProfile(uid) {
     const clubs = SOC.clubs.filter((c) => SOC.members.some((m) => m.club_id === c.id && m.user_id === uid));
     body.replaceChildren(
       h("section", { class: "panel" },
-        h("h3", {}, "入っている部活"),
+        h("h3", {}, "入っている星"),
         clubs.length ? h("div", { class: "chips-row" }, clubs.map((c) => h("a", { class: "club-chip", href: "#/clubs/" + c.id }, c.name))) : h("p", {}, "まだありません")),
       h("h3", { class: "section-title" }, posts.length ? "投稿" : "まだ投稿がありません"),
       ...posts.map(postCard));
@@ -1613,6 +1679,24 @@ function showProfileEdit() {
   const likesIn = h("input", { type: "text", maxLength: 200, value: draft.likes, placeholder: "阿蘇、お馬さん、きれいな色", "aria-label": "すきなこと" });
   const dreamIn = h("textarea", { rows: 2, maxLength: 300, placeholder: "自然のなかで、お馬さんと暮らすこと", "aria-label": "ゆめ" });
   dreamIn.value = draft.dream;
+  const MORE = [["intro", "じこしょうかい", "阿蘇でくらしています"], ["doing", "いまやっていること", "手帳づくり"], ["together", "こんなことしたい", "みんなで星をながめたい"], ["want_friend", "こんな仲間を探している", "いっしょに歌える人"], ["fav_food", "すきな食べもの", "いちご"]];
+  const moreIn = {};
+  MORE.forEach(([key, label, ph]) => {
+    moreIn[key] = h("textarea", { rows: 2, maxLength: 300, placeholder: ph, "aria-label": label });
+    moreIn[key].value = S.me[key] || "";
+  });
+  // 自分で増やせる欄(名前と中身)
+  const extraBox = h("div", { class: "extra-box" });
+  const addExtra = (label = "", value = "") => {
+    if (extraBox.children.length >= 8) return toast("欄は8つまでです");
+    const row = h("div", { class: "extra-row" },
+      h("input", { type: "text", maxLength: 20, value: label, placeholder: "欄の名前（例：すきな場所）", "aria-label": "欄の名前" }),
+      h("textarea", { rows: 2, maxLength: 300, placeholder: "なかみ", "aria-label": "なかみ" }),
+      h("button", { class: "secondary small", type: "button", onclick: () => row.remove() }, "この欄をけす"));
+    row.children[1].value = value;
+    extraBox.append(row);
+  };
+  (Array.isArray(S.me.extras) ? S.me.extras : []).forEach((x) => { if (x && typeof x === "object") addExtra(String(x.label || ""), String(x.value || "")); });
   const saveBtn = h("button", { class: "primary", type: "button" }, "保存する");
 
   const draw = () => {
@@ -1650,7 +1734,9 @@ function showProfileEdit() {
       dream: dreamIn.value.trim(),
       icon_kind: draft.icon_kind,
       icon_value: draft.icon_value,
+      extras: [...extraBox.children].map((r) => ({ label: r.children[0].value.trim(), value: r.children[1].value.trim() })).filter((x) => x.label && x.value),
     };
+    MORE.forEach(([key]) => { row[key] = moreIn[key].value.trim(); });
     const { error } = await supabase.from("profiles").update(row).eq("id", S.me.id);
     saveBtn.disabled = false;
     if (error) {
@@ -1691,14 +1777,232 @@ function showProfileEdit() {
       h("section", { class: "panel" },
         h("div", { class: "field" }, h("h3", {}, "名前"), nameIn),
         h("div", { class: "field" }, h("h3", {}, "すきなこと（「、」でくぎる）"), likesIn),
-        h("div", { class: "field" }, h("h3", {}, "ゆめ"), dreamIn)),
+        h("div", { class: "field" }, h("h3", {}, "ゆめ"), dreamIn),
+        ...MORE.map(([key, label]) => h("div", { class: "field" }, h("h3", {}, label), moreIn[key]))),
+      h("section", { class: "panel" },
+        h("h3", {}, "自分でふやす欄"),
+        h("p", {}, "すきな名前の欄を、8つまで足せます"),
+        extraBox,
+        h("button", { class: "secondary small", type: "button", onclick: () => addExtra() }, "＋ 欄をふやす")),
       saveBtn)));
+  draw();
+}
+
+/* ------------------------------------------------------------------ */
+/* リラ: 今日のきもち・星あつめ・銀河・きせかえ部屋                    */
+/* ------------------------------------------------------------------ */
+
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+// その人の「今日のきもち」(今日えらんだものだけ。きのうのものは出さない)
+function todayOf(p) {
+  const t = p && p.today && typeof p.today === "object" ? p.today : null;
+  if (!t || t.d !== todayKey()) return null;
+  const out = {
+    word: typeof t.word === "string" ? t.word.slice(0, 60) : "",
+    color: Number.isInteger(t.color) && t.color >= 1 && t.color <= COLORS.length ? t.color : 0,
+    mark: MOODS.some((m) => m[0] === t.mark) ? t.mark : "",
+    sound: Number.isInteger(t.sound) && t.sound >= 0 && t.sound < SOUNDS.length ? t.sound : null,
+  };
+  return out.word || out.color || out.mark || out.sound != null ? out : null;
+}
+// UFOに乗ったその人(今日の色がオーラ、マークがそばに出る)
+function ufoOf(p, W) {
+  const t = todayOf(p);
+  return ufo(lookOf(p), W, t ? { color: t.color ? COLORS[t.color - 1] : "", mark: t.mark ? MOOD(t.mark)[2] : 0 } : null);
+}
+
+/* ---------- 星あつめ(レベルと称号) ---------- */
+
+S.points = 0;
+const levelOf = (pts) => Math.max(1, LVT.filter((x) => x <= pts).length);
+async function loadPointsOf(uid) {
+  const { data, error } = await supabase.from("star_points").select("amount").eq("user_id", uid).limit(10000);
+  if (error) return 0;
+  return (data || []).reduce((n, r) => n + (r.amount || 0), 0);
+}
+async function loadPoints() {
+  S.points = await loadPointsOf(S.me.id);
+}
+// 何かをしたら、星を1つ(ref が同じものは、2回もらえない)
+async function addPoint(kind, ref, amount = 1) {
+  try {
+    const before = levelOf(S.points);
+    const { data, error } = await supabase.from("star_points")
+      .upsert({ user_id: S.me.id, kind, ref: String(ref).slice(0, 80), amount }, { onConflict: "user_id,kind,ref", ignoreDuplicates: true })
+      .select();
+    if (error || !data || !data.length) return;
+    S.points += amount;
+    const after = levelOf(S.points);
+    if (after > before) toast(`レベルアップ！ Lv${after}「${titleOf(after)}」`);
+  } catch (_) { /* 星が記録できなくても、ほかは動く */ }
+}
+
+/* ---------- 銀河 ---------- */
+
+// 自分のUFOがまんなか。入っている星がまわりに。にぎやかな星ほど手前に大きく
+const HOMEPOS = [[50, 80, 1], [19, 67, .88], [81, 67, .88], [15, 43, .74], [85, 43, .74], [28, 25, .6], [72, 25, .6], [50, 16, .5], [11, 21, .42], [89, 21, .42], [37, 10, .36], [63, 10, .36]];
+const FARPOS = [[6, 9], [94, 9], [50, 6], [22, 12], [78, 12], [5, 31], [95, 31], [4, 56], [96, 57]];
+
+async function showGalaxy() {
+  S.view = { name: "galaxy" };
+  const nav = S.nav;
+  const sky = h("div", { class: "galaxy", style: `background-image:url(${ART("sky", "jpg")})` });
+  setScreen(h("div", { class: "screen" }, sky, tabbar("galaxy")));
+  const draw = () => {
+    const mine = SOC.clubs.filter((c) => inClub(c.id)).sort((a, b) => clubDone(b.id) - clubDone(a.id));
+    const far = SOC.clubs.filter((c) => !inClub(c.id));
+    sky.replaceChildren(
+      h("div", { class: "galaxy-top" },
+        h("span", { class: "brand-word galaxy-logo" }, "Lila"),
+        h("span", { style: "flex:1" }),
+        h("a", { class: "galaxy-chip", href: "#/clubs" }, "星をさがす")));
+    far.slice(0, FARPOS.length).forEach((c, i) => {
+      const [x, y] = FARPOS[i];
+      sky.append(h("a", { class: "gstar far", href: "#/clubs/" + c.id, style: `left:${x}%;top:${y}%;width:${24 + (i % 3) * 5}px`, "aria-label": c.name + "(まだ入っていない星)" },
+        h("img", { src: starArt(c), alt: "" })));
+    });
+    mine.slice(0, HOMEPOS.length).forEach((c, i) => {
+      const [x, y, k] = HOMEPOS[i];
+      const grow = Math.min(1, clubDone(c.id) / Math.max(1, c.target));
+      const w = (78 + grow * 44) * k;
+      sky.append(h("a", { class: "gstar" + (i < 5 ? " near" : ""), href: "#/clubs/" + c.id, style: `left:${x}%;top:${y}%;width:${w}px;z-index:${20 - i};animation-delay:${-i * 1.1}s` },
+        h("img", { src: starArt(c), alt: "" }),
+        h("span", { class: "gstar-n", style: `font-size:${Math.max(11, 13 * Math.min(1, k + 0.15))}px` }, c.name),
+        k > 0.55 ? h("span", { class: "gstar-s" }, clubMembers(c.id).length + "人") : null));
+    });
+    const me = h("a", { class: "gme", href: "#/me", "aria-label": "じぶんのページへ" }, ufoOf(S.me, 92), h("span", { class: "gme-n" }, S.me.name || "わたし"));
+    sky.append(me, h("div", { class: "talk-hint galaxy-hint" },
+      mine.length
+        ? (mine.length > HOMEPOS.length ? `ほかに${mine.length - HOMEPOS.length}この星は「星をさがす」から。` : "") + "すすんでいる星ほど、近くに大きく見えるよ"
+        : "まだ星に入っていないよ。「星をさがす」で探してみよう"));
+  };
+  draw();
+  try {
+    await loadClubs();
+    if (nav !== S.nav) return;
+    if (!SOC.ready) return sky.append(notReadyPanel());
+    draw();
+  } catch (err) {
+    if (nav === S.nav) toast("星を読み込めませんでした: " + jpError(err));
+  }
+}
+
+/* ---------- 今日のきもち ---------- */
+
+function showToday() {
+  S.view = { name: "today" };
+  const cur = todayOf(S.me) || { word: "", color: 0, mark: "", sound: null };
+  const draft = { ...cur };
+  const preview = h("div", { class: "today-preview", style: `background-image:url(${ART("sky", "jpg")})` });
+  const word = h("input", { type: "text", maxLength: 40, value: draft.word, placeholder: "きょうは、どんな感じ？", "aria-label": "今日のひとこと" });
+  const colorBox = h("div", { class: "pick-grid colors" });
+  const markBox = h("div", { class: "pick-grid" });
+  const soundBox = h("div", { class: "pick-grid sounds" });
+  const draw = () => {
+    preview.replaceChildren(ufo(lookOf(S.me), 130, { color: draft.color ? COLORS[draft.color - 1] : "", mark: draft.mark ? MOOD(draft.mark)[2] : 0 }));
+    colorBox.replaceChildren(...CORDER.map((n) => h("button", { type: "button", class: "cpick" + (draft.color === n ? " on" : ""), style: `background:${COLORS[n - 1]}`, "aria-label": `色${n}`, "aria-pressed": String(draft.color === n), onclick: () => { draft.color = draft.color === n ? 0 : n; draw(); } })));
+    markBox.replaceChildren(...MOODS.map((m) => h("button", { type: "button", class: "mpick" + (draft.mark === m[0] ? " on" : ""), "aria-pressed": String(draft.mark === m[0]), onclick: () => { draft.mark = draft.mark === m[0] ? "" : m[0]; draw(); } },
+      h("img", { src: markArt(m[2]), alt: "" }), h("span", {}, m[1]))));
+    soundBox.replaceChildren(...SOUNDS.map((sd, i) => h("button", { type: "button", class: "spick" + (draft.sound === i ? " on" : ""), "aria-pressed": String(draft.sound === i), onclick: () => { playSound(i); draft.sound = i; draw(); } }, "♪ " + sd[0])));
+  };
+  const save = h("button", { class: "primary", type: "button" }, "これにする");
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    const today = { d: todayKey(), word: word.value.trim(), color: draft.color, mark: draft.mark, sound: draft.sound };
+    const { error } = await supabase.from("profiles").update({ today }).eq("id", S.me.id);
+    save.disabled = false;
+    if (error) return toast("保存できませんでした: " + jpError(error));
+    S.me.today = today;
+    const pp = S.people.find((x) => x.id === S.me.id);
+    if (pp) pp.today = today;
+    // えらんだものごとに星を1つ(1日4つまで)
+    if (today.word) addPoint("today", today.d + ":word");
+    if (today.color) addPoint("today", today.d + ":color");
+    if (today.mark) addPoint("today", today.d + ":mark");
+    if (today.sound != null) addPoint("today", today.d + ":sound");
+    toast("今日のきもちを、えらびました");
+    location.hash = "#/me";
+  });
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/me"; }), h("h2", {}, "今日のきもち")),
+    h("div", { class: "page" },
+      preview,
+      h("section", { class: "panel" }, h("h3", {}, "ひとこと"), word),
+      h("section", { class: "panel" }, h("h3", {}, "今日の色"), h("p", {}, "えらんだ色が、UFOのまわりのオーラになるよ"), colorBox),
+      h("section", { class: "panel" }, h("h3", {}, "今日のマーク"), markBox),
+      h("section", { class: "panel" }, h("h3", {}, "今日の音"), h("p", {}, "おすと音がなるよ"), soundBox),
+      save)));
+  draw();
+}
+
+/* ---------- きせかえ部屋 ---------- */
+
+// ならび順: レベルが上がると、うしろのものが選べるようになる
+const mixin = (a, b) => { const o = []; let j = 0; a.forEach((x, i) => { o.push(x); if (i % 2 === 1 && j < b.length) o.push(b[j++]); }); return o.concat(b.slice(j)); };
+const nums = (n) => Array.from({ length: n }, (_, i) => i + 1);
+const CLOSET = {
+  h: mixin([1, 25, 26, 2, 27, 28, 7, 30, 3, 5, 29, 31, 8, 11, 32, 33, 4, 6, 9, 10, 34, 35, 12, 36, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], [43, 37, 45, 44, 38, 46, 39, 40, 47, 41, 42, 48]).filter((n) => n <= HEAD_COUNT),
+  b: mixin(nums(24), [31, 25, 33, 32, 26, 35, 27, 28, 34, 29, 30, 36]).filter((n) => n <= BODY_COUNT),
+  ufo: mixin(nums(24), [25, 28, 33, 26, 29, 34, 27, 30, 35, 31, 36, 32]).filter((n) => n <= UFO_COUNT),
+  ex: nums(FACE_COUNT),
+};
+
+function showCloset() {
+  S.view = { name: "closet" };
+  const look = { ...lookOf(S.me) };
+  const lv = levelOf(S.points);
+  let tab = "skin";
+  const preview = h("div", { class: "today-preview closet-preview", style: `background-image:url(${ART("sky", "jpg")})` });
+  const tabs = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "きせかえの種類" });
+  const grid = h("div", { class: "closet-grid" });
+  const TABS2 = [["skin", "はだの色"], ["ex", "ひょうじょう"], ["h", "あたま"], ["b", "ふく"], ["ufo", "UFO"]];
+  const draw = () => {
+    const a = alien(look, 120);
+    preview.replaceChildren(a, ufo(look, 130));
+    tabs.replaceChildren(...TABS2.map(([k, label]) => h("button", { type: "button", class: "talk-chip" + (tab === k ? " on" : ""), "aria-pressed": String(tab === k), onclick: () => { tab = k; draw(); } }, label)));
+    if (tab === "skin") {
+      grid.className = "closet-grid";
+      grid.replaceChildren(...Object.entries(SKINS).map(([k, v]) => h("button", { type: "button", class: "closet-item" + (look.skin === k ? " on" : ""), "aria-pressed": String(look.skin === k), onclick: () => { look.skin = k; draw(); } },
+        h("i", { class: "cdot big", style: `background:rgb(${v[1].join(",")})` }), h("span", {}, v[0]))));
+      return;
+    }
+    const list = CLOSET[tab];
+    grid.replaceChildren(...list.map((n, idx) => {
+      const req = need(idx, list.length);
+      const locked = req > lv;
+      const btn = h("button", { type: "button", class: "closet-item" + (look[tab] === n ? " on" : "") + (locked ? " lock" : ""), "aria-pressed": String(look[tab] === n), "aria-label": locked ? `Lv${req}から` : null,
+        onclick: () => { if (locked) return toast(`Lv${req}から、えらべるよ`); look[tab] = n; draw(); } },
+        partArt(tab, n, look.skin), locked ? h("span", { class: "lock-lv" }, `Lv${req}から`) : null);
+      return btn;
+    }));
+  };
+  const save = h("button", { class: "primary", type: "button" }, "できた");
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    const { error } = await supabase.from("profiles").update({ look }).eq("id", S.me.id);
+    save.disabled = false;
+    if (error) return toast("保存できませんでした: " + jpError(error));
+    S.me.look = look;
+    const pp = S.people.find((x) => x.id === S.me.id);
+    if (pp) pp.look = look;
+    toast("きせかえ、できました");
+    location.hash = "#/me";
+  });
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/me"; }), h("h2", {}, "きせかえ部屋")),
+    h("div", { class: "page" },
+      preview,
+      h("p", { class: "closet-note" }, `いまは Lv${lv}「${titleOf(lv)}」。星をあつめると、えらべるものがふえるよ`),
+      tabs, grid, save)));
   draw();
 }
 
 /* ---------- スタンプを作る ---------- */
 
-// target: トークのID、または "home" / "club-<部活のID>"
+// target: トークのID、または "home" / "club-<星のID>"
 function auraTarget(target) {
   if (target === "home") return { kind: "post", club: null, back: "#/" };
   if (target.startsWith("club-")) return { kind: "post", club: target.slice(5), back: "#/clubs/" + target.slice(5) };
