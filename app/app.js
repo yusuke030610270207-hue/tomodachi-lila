@@ -809,7 +809,8 @@ async function showChat(cid) {
   h("div", { class: "topbar" },
     iconBtn("もどる", ICON.back, () => { location.hash = "#/talks"; }),
     conv.kind === "group" ? avatar({ name: convName(conv) }, 42) : h("div", { class: "top-ufo" }, ufoOf(partner, 46)),
-    h("h2", {}, convName(conv))),
+    h("h2", {}, convName(conv)),
+    h("button", { class: "art-btn", type: "button", onclick: () => openTalkArt(chat, conv) }, "✦ アート")),
   scroll,
   replyBar, pend, tray,
   form));
@@ -890,6 +891,129 @@ function renderMessage(m) {
   chat.scroll.append(h("div", { class: "msg " + (mine ? "mine" : "theirs") }, mine ? [side, col] : [col, side]));
   drawReadMarks(chat);
   if (chat.stick || mine) scrollBottom();
+}
+
+/* ---------- おはなしのアート(テスト版) ---------- */
+// そのおはなしで使われた色・きもちマーク・スタンプ・ことばの数から、模様の絵を描く。
+// 計算はこのスマホの中だけ。おはなしの中身は、どこにも送らない。
+function openTalkArt(chat, conv) {
+  const msgs = [...chat.byId.values()];
+  const texts = msgs.filter((m) => m.kind === "text");
+  const chars = texts.reduce((n, m) => n + (m.body || "").length, 0);
+  const stamps = msgs.filter((m) => m.kind === "stamp" && /^sp(0[1-9]|1[0-6])$/.test(m.body || "")).map((m) => m.body);
+  const voices = msgs.filter((m) => m.kind === "voice").length;
+  const pics = msgs.filter((m) => m.kind === "image").length;
+  const marks = [...chat.rx.values()].flat().map((r) => r.mark);
+  const people = conv.members.slice(0, 6);
+  const cols = [];
+  people.forEach((p) => {
+    const t = todayOf(p);
+    if (t && t.color) cols.push(COLORS[t.color - 1]);
+    cols.push(...colorsOf(p));
+  });
+  const share = people.map((p) => msgs.filter((m) => m.sender_id === p.id).length);
+  const cv = h("canvas", { class: "art-canvas", width: 720, height: 900, role: "img", "aria-label": "おはなしからできた絵" });
+  const cx = cv.getContext("2d");
+  let seed = 0;
+  for (const ch of conv.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  let style = 0;
+  const load = (src) => new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+  const uniq = (a) => [...new Set(a)];
+  const ready = Promise.all([
+    Promise.all(uniq(marks).slice(0, 8).map((mk) => load(markArt(mk)))),
+    Promise.all(uniq(stamps).slice(0, 5).map((k) => load(ART(k)))),
+  ]);
+  const rgba = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+
+  const paint = async () => {
+    const [markImgs, stampImgs] = await ready;
+    let x = seed || 1;
+    const rnd = () => { x = (x * 16807) % 2147483647; return x / 2147483647; };
+    const W = 720, H = 900;
+    const pick = () => cols[Math.floor(rnd() * cols.length)] || "#c9a8ff";
+    cx.globalCompositeOperation = "source-over";
+    cx.globalAlpha = 1;
+    // 下地: みんなの色がとけあう空
+    const g = cx.createLinearGradient(0, 0, W * (0.3 + rnd() * 0.7), H);
+    g.addColorStop(0, soften(pick(), 0.55)); g.addColorStop(0.5, soften(pick(), 0.7)); g.addColorStop(1, soften(pick(), 0.5));
+    cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+    // にじむ色のかたまり(ことばが多いほど、ふえる)
+    const blobs = 7 + Math.min(16, Math.floor(texts.length / 3));
+    for (let i = 0; i < blobs; i++) {
+      const bx = rnd() * W, by = rnd() * H, r = 90 + rnd() * 220, c = pick();
+      const rg = cx.createRadialGradient(bx, by, 0, bx, by, r);
+      rg.addColorStop(0, rgba(c, 0.5)); rg.addColorStop(1, rgba(c, 0));
+      cx.fillStyle = rg; cx.beginPath(); cx.arc(bx, by, r, 0, 7); cx.fill();
+    }
+    if (style === 1) {
+      // わっか: 話した人ごとに、ひかりの輪
+      people.forEach((p, i) => {
+        const c = colorsOf(p)[0], n = 3 + Math.min(9, Math.floor((share[i] || 0) / 2));
+        const ox = W * (0.25 + rnd() * 0.5), oy = H * (0.25 + rnd() * 0.5);
+        for (let k = 0; k < n; k++) { cx.strokeStyle = rgba(c, 0.5 - k * 0.04); cx.lineWidth = 2 + rnd() * 5; cx.beginPath(); cx.arc(ox, oy, 40 + k * (26 + rnd() * 10), 0, 7); cx.stroke(); }
+      });
+    } else {
+      // ながれ: 話した人ごとに、色のリボン(たくさん話した人ほど太い)
+      people.forEach((p, i) => {
+        const c = colorsOf(p)[i % 3], lines = 2 + Math.min(5, Math.floor((share[i] || 0) / 4));
+        for (let k = 0; k < lines; k++) {
+          const y0 = rnd() * H, y1 = rnd() * H;
+          cx.strokeStyle = rgba(c, 0.32 + rnd() * 0.25); cx.lineWidth = 6 + Math.min(40, (share[i] || 0) * 1.5) * rnd(); cx.lineCap = "round";
+          cx.beginPath(); cx.moveTo(-40, y0); cx.bezierCurveTo(W * 0.3, y0 + (rnd() - 0.5) * 500, W * 0.7, y1 + (rnd() - 0.5) * 500, W + 40, y1); cx.stroke();
+        }
+      });
+    }
+    // 白いもや
+    const veil = cx.createRadialGradient(W / 2, H * 0.45, 40, W / 2, H * 0.45, H * 0.7);
+    veil.addColorStop(0, "rgba(255,255,255,0.35)"); veil.addColorStop(1, "rgba(255,255,255,0)");
+    cx.fillStyle = veil; cx.fillRect(0, 0, W, H);
+    // キラキラ(文字が多いほど、こえや写真があるほど、ふえる)
+    const stars = Math.min(220, 30 + Math.floor(chars / 6) + voices * 8 + pics * 5);
+    for (let i = 0; i < stars; i++) {
+      const sx = rnd() * W, sy = rnd() * H, r = 1.5 + rnd() * rnd() * 13;
+      cx.fillStyle = rnd() < 0.3 ? "rgba(255,236,170,0.95)" : "rgba(255,255,255,0.95)";
+      cx.beginPath();
+      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, rr = k % 2 ? r * 0.22 : r; cx.lineTo(sx + Math.cos(a) * rr, sy + Math.sin(a) * rr); }
+      cx.closePath(); cx.fill();
+      if (r > 8) { const hg = cx.createRadialGradient(sx, sy, 0, sx, sy, r * 2.4); hg.addColorStop(0, "rgba(255,255,255,0.4)"); hg.addColorStop(1, "rgba(255,255,255,0)"); cx.fillStyle = hg; cx.beginPath(); cx.arc(sx, sy, r * 2.4, 0, 7); cx.fill(); }
+    }
+    // きもちマークとスタンプが、ふわっと浮かぶ
+    const float = (im, size, alpha) => {
+      if (!im) return;
+      const w = size, hh = size * im.naturalHeight / im.naturalWidth;
+      cx.save(); cx.globalAlpha = alpha; cx.translate(60 + rnd() * (W - 120), 60 + rnd() * (H - 120)); cx.rotate((rnd() - 0.5) * 0.6);
+      cx.drawImage(im, -w / 2, -hh / 2, w, hh); cx.restore();
+    };
+    marks.slice(0, 14).forEach((mk) => float(markImgs[uniq(marks).indexOf(mk)], 44 + rnd() * 40, 0.9));
+    stamps.slice(0, 6).forEach((k) => float(stampImgs[uniq(stamps).indexOf(k)], 110 + rnd() * 50, 0.92));
+  };
+
+  const note = h("p", { class: "art-note" }, `ことば${texts.length}こ・スタンプ${stamps.length}こ・きもち${marks.length}こ` + (voices ? `・こえ${voices}こ` : "") + (pics ? `・しゃしん${pics}まい` : "") + " から、できた絵（テスト版）");
+  const again = h("button", { type: "button", onclick: () => { seed = Math.floor(Math.random() * 2147483646) + 1; paint(); } }, "もういちど");
+  const kind = h("button", { type: "button", onclick: () => { style = 1 - style; kind.textContent = style ? "ながれにする" : "わっかにする"; paint(); } }, "わっかにする");
+  const send = h("button", { type: "button" }, "おはなしにおくる");
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    try {
+      const blob = await canvasBlob(cv, "image/jpeg", 0.9);
+      const path = `${conv.id}/${newId()}.jpg`;
+      const up = await supabase.storage.from("chat").upload(path, blob, { contentType: "image/jpeg" });
+      if (up.error) throw up.error;
+      const { data, error } = await supabase.from("messages").insert({ conversation_id: conv.id, sender_id: S.me.id, kind: "image", file_path: path, body: "aura" }).select().single();
+      if (error) throw error;
+      onNewMessage(data);
+      box.remove();
+    } catch (err) {
+      toast("送れませんでした: " + jpError(err));
+      send.disabled = false;
+    }
+  });
+  const box = h("div", { class: "viewer art-view", role: "dialog", "aria-label": "おはなしのアート" },
+    cv, note,
+    h("div", { class: "vbar" }, again, kind),
+    h("div", { class: "vbar" }, send, h("button", { type: "button", onclick: () => box.remove() }, "とじる")));
+  document.body.append(box);
+  paint();
 }
 
 /* ---------- リアクション・既読 ---------- */
