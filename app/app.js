@@ -3,6 +3,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
 import { EMOJIS, createStrokeEditor, renderEmojiAura, hslToHex } from "./aura.js";
 import { TEMPLATES, recognize, drawStamp, FACES, DECOS, BORDERS } from "./stamp.js";
+import { A as ART, lookOf, ufo, starBadge } from "./lila.js";
 import { analyzeVoice, paintVoice, startRecording, decodeAudio, playBuffer } from "./voice.js";
 
 const APP_VERSION = "2.0(ひろば・部活・プロフィール)";
@@ -481,42 +482,162 @@ function showAuth(mode = "login", msg = "") {
 
 /* ---------- トーク一覧 ---------- */
 
+// おはなし: 「イラスト」(UFOがふわふわ浮かぶ空)と「リスト」を切りかえて見る
+function talkPrefs() {
+  if (!S.talk) {
+    S.talk = { mode: "float", fil: "all" };
+    try {
+      const saved = JSON.parse(localStorage.getItem("talkView") || "{}");
+      if (saved.mode === "list" || saved.mode === "float") S.talk.mode = saved.mode;
+    } catch (_) { /* 覚えていなくても動く */ }
+  }
+  return S.talk;
+}
+
 function showList() {
   S.view = { name: "list" };
-  const body = h("div", { class: "list" });
+  const body = h("div", { class: "talk-body" });
   S.listEl = body;
   setScreen(h("div", { class: "screen" },
     brandbar(),
     h("div", { class: "page-title split" },
-      h("div", {}, h("h1", {}, "トーク"), h("p", {}, "1対1でやりとりする場所")),
-      iconBtn("新しいトークをつくる", ICON.plus, () => { location.hash = "#/new"; })),
+      h("div", {}, h("h1", {}, "おはなし"), h("p", {}, "近くにいるほど、さいきん話した人")),
+      iconBtn("新しいおはなしをはじめる", ICON.plus, () => { location.hash = "#/new"; })),
     pushBanner(),
     body,
     tabbar("talks")));
   renderList();
 }
 
+// ふきだしの中身: いちばん新しいメッセージを、そのまま小さく見せる
+function sayNode(c, k) {
+  const m = c.last;
+  const S0 = Math.max(26, 46 * k);
+  const fs = Math.max(10, 12.5 * k);
+  let inner;
+  let big = false;
+  if (!m) inner = h("span", { class: "say-t" }, "まだなにもないよ");
+  else if (m.kind === "image" && m.file_path) {
+    big = true;
+    const img = h("img", { alt: m.body === "stamp" ? "スタンプ" : m.body === "aura" ? "今日のイメージ" : "しゃしん", style: `height:${S0}px;max-width:${S0 * 1.4}px` });
+    img.className = "say-img" + (m.body === "stamp" ? " stamp" : "");
+    signedUrl(m.file_path).then((u) => { if (u) img.src = u; });
+    inner = img;
+  } else if (m.kind === "voice") {
+    big = true;
+    inner = h("span", { class: "vmark", style: `height:${S0 * 0.6}px` },
+      [.5, .9, .6, 1, .7, .4, .8].map((x, i) => h("i", { style: `height:${S0 * 0.6 * x}px;animation-delay:${-i * 0.17}s` })),
+      h("span", { class: "vmark-t" }, "こえ"));
+  } else inner = h("span", { class: "say-t" }, previewOf(m));
+  const who = m && c.kind === "group" && m.sender_id !== S.me.id ? (c.members.find((p) => p.id === m.sender_id) || {}).name : "";
+  return h("div", { class: "say-wrap" },
+    h("div", { class: "say" + (big ? " big" : ""), style: `font-size:${fs}px` }, who ? h("span", { class: "say-who" }, who + "：") : null, inner),
+    h("div", { class: "say-tail", "aria-hidden": "true" }));
+}
+
+// おはなしの相手の絵: 1対1はUFOがひとつ、グループはUFOが集まる
+function talkIcon(c, W) {
+  if (c.kind !== "group") return ufo(lookOf(partnerOf(c)), W);
+  const others = c.members.filter((p) => p.id !== S.me.id).slice(0, 3);
+  const box = h("div", { class: "ufo-group", style: `width:${W * 1.5}px;height:${W * 1.05}px` });
+  [[50, 30], [27, 66], [73, 66]].forEach(([x, y], i) => {
+    if (!others[i]) return;
+    const u = ufo(lookOf(others[i]), W * 0.6);
+    u.style.cssText += `;position:absolute;left:${x}%;top:${y}%;transform:translate(-50%,-50%)`;
+    u.firstChild.style.animationDelay = `${-i * 0.9}s`;
+    box.append(u);
+  });
+  return box;
+}
+
 function renderList() {
   refreshBadge();
   if (!S.view || S.view.name !== "list" || !S.listEl) return;
   const el = S.listEl;
+  const T = talkPrefs();
+  const keepScroll = el.querySelector(".talk-scroll");
+  const prevTop = keepScroll && el.dataset.sig === T.mode + T.fil ? keepScroll.scrollTop : null;
+  el.dataset.sig = T.mode + T.fil;
   el.replaceChildren();
-  if (!S.convs.length) {
-    el.append(h("div", { class: "empty" }, "まだトークはありません", h("br"), "右上の＋から、話したい人を選びましょう"));
+
+  const stamp = (c) => (c.last ? c.last.created_at : c.created_at);
+  const all = S.convs;
+  // 未読がいちばん上(近く)、そのあとは新しい順
+  const items = all.filter((c) => T.fil === "all" || c.kind === T.fil)
+    .sort((a, b) => ((b.unread ? 1 : 0) - (a.unread ? 1 : 0)) || (stamp(a) < stamp(b) ? 1 : -1));
+  const unreadOf = (k) => all.filter((c) => k === "all" || c.kind === k).reduce((n, c) => n + c.unread, 0);
+  const open = (c) => { location.hash = "#/chat/" + c.id; };
+
+  const fil = h("div", { class: "talk-fil", role: "group", "aria-label": "しぼりこみ" },
+    [["all", "ぜんぶ"], ["dm", "ともだち"], ["group", "グループ"]].map(([k, label]) =>
+      h("button", { type: "button", class: "talk-chip" + (T.fil === k ? " on" : ""), "aria-pressed": T.fil === k ? "true" : "false", onclick: () => { T.fil = k; renderList(); } },
+        label + (unreadOf(k) ? " " + unreadOf(k) : ""))));
+  const seg = h("div", { class: "talk-seg", role: "group", "aria-label": "見えかたをきりかえる" },
+    [["float", "イラスト"], ["list", "リスト"]].map(([k, label]) =>
+      h("button", { type: "button", class: T.mode === k ? "on" : "", "aria-pressed": T.mode === k ? "true" : "false", onclick: () => {
+        T.mode = k;
+        try { localStorage.setItem("talkView", JSON.stringify({ mode: k })); } catch (_) { /* 覚えられなくても動く */ }
+        renderList();
+      } }, label)));
+  const sky = h("div", { class: "talk-sky", style: `background-image:url(${ART("sky", "jpg")})` });
+  el.append(fil, sky);
+
+  const emptyMsg = all.length
+    ? "ここには、まだなにもないよ"
+    : "まだおはなしはありません。右上の＋から、話したい人をえらんでね";
+
+  if (T.mode === "list") {
+    const list = h("div", { class: "talk-scroll talk-list" });
+    items.forEach((c) => {
+      list.append(h("button", { class: "talk-row" + (c.unread ? " new" : ""), type: "button", onclick: () => open(c) },
+        h("div", { class: "talk-row-ic" }, talkIcon(c, c.kind === "group" ? 40 : 54)),
+        h("div", { class: "row-main" },
+          h("div", { class: "row-name" }, convName(c)),
+          h("div", { class: "row-sub" }, previewOf(c.last))),
+        h("div", { class: "row-side" },
+          h("span", { class: "row-time" }, c.last ? listTime(c.last.created_at) : ""),
+          starBadge(c.unread))));
+    });
+    if (!items.length) list.append(h("div", { class: "talk-hint mid" }, emptyMsg));
+    sky.append(list, seg);
+    if (prevTop != null) list.scrollTop = prevTop;
     return;
   }
-  const card = h("div", { class: "card" });
-  S.convs.forEach((c) => {
-    card.append(h("button", { class: "row", type: "button", onclick: () => { location.hash = "#/chat/" + c.id; } },
-      avatar(c.kind === "group" ? { name: convName(c) } : partnerOf(c), 52),
-      h("div", { class: "row-main" },
-        h("div", { class: "row-name" }, convName(c)),
-        h("div", { class: "row-sub" }, previewOf(c.last))),
-      h("div", { class: "row-side" },
-        h("span", { class: "row-time" }, c.last ? listTime(c.last.created_at) : ""),
-        c.unread > 0 ? h("span", { class: "badge" }, c.unread > 99 ? "99+" : c.unread) : null)));
+
+  // イラスト: いちばん手前(下)が、いちばん最近の人。上にスクロールすると遠くの人
+  const vh = Math.max(360, sky.clientHeight || 520);
+  const pos = [];
+  let up = vh * 0.46;
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  items.forEach((c, i) => {
+    const k = Math.max(0.42, 1 - i * 0.1);
+    if (i) up += 64 * k + 38;
+    pos.push([i ? 50 + (i % 2 ? -1 : 1) * (21 + rnd() * 7) : 50, up, k]);
   });
-  el.append(card);
+  const H = Math.max(vh, up + 150);
+  const inner = h("div", { class: "talk-float-in", style: `height:${H}px` });
+  items.forEach((c, i) => {
+    const [x, u, k] = pos[i];
+    const W = 112 * k;
+    const bw = Math.max(112, 170 * k);
+    inner.append(h("button", {
+      type: "button", class: "talk-fb" + (c.unread ? " new" : ""),
+      style: `left:${x}%;top:${H - u - 70 * k}px;margin-left:${-bw / 2}px;width:${bw}px;z-index:${100 - i};animation-delay:${-i * 0.8}s`,
+      "aria-label": convName(c) + (c.unread ? ` あたらしいおはなし${c.unread}件` : ""),
+      onclick: () => open(c),
+    },
+      sayNode(c, k),
+      h("div", { class: "talk-fb-ic", style: c.kind === "group" ? "" : `margin-top:${W * 0.2}px` }, talkIcon(c, W), starBadge(c.unread)),
+      h("div", { class: "talk-fb-n", style: `font-size:${Math.max(11, 12.5 * k)}px` },
+        convName(c) + (c.kind === "group" ? `(${c.members.length}人)` : "")),
+      h("div", { class: "talk-fb-t", style: `font-size:${Math.max(10, 10.5 * k)}px` }, c.last ? listTime(c.last.created_at) : "")));
+  });
+  if (!items.length) inner.append(h("div", { class: "talk-hint mid" }, emptyMsg));
+  else if (items.length > 3) inner.append(h("div", { class: "talk-hint", style: `top:${H - 76}px` }, "上にスクロールすると、遠くのみんなに会えるよ"));
+  const scroller = h("div", { class: "talk-scroll talk-float" }, inner);
+  sky.append(scroller, seg);
+  scroller.scrollTop = prevTop != null ? prevTop : scroller.scrollHeight;
 }
 
 /* ---------- 新しいトーク ---------- */
@@ -1028,7 +1149,7 @@ function notReadyPanel() {
 
 /* ---------- 画面の共通部品 ---------- */
 
-const TABS = [["home", "ひろば", "#/"], ["clubs", "部活", "#/clubs"], ["talks", "トーク", "#/talks"], ["me", "わたし", "#/me"]];
+const TABS = [["home", "ひろば", "#/"], ["clubs", "部活", "#/clubs"], ["talks", "おはなし", "#/talks"], ["me", "わたし", "#/me"]];
 
 function tabbar(active) {
   const unread = S.convs.reduce((sum, c) => sum + c.unread, 0);

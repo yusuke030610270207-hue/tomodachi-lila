@@ -269,3 +269,59 @@ input { font: inherit; color: var(--ink); }
 .voice-box { margin-top: 12px; }
 .voice-box .hint { margin: 10px 0 0; }
 .caption-in { width: 100%; height: 46px; margin-top: 14px; padding: 0 16px; border: 0; border-radius: 23px; background: rgba(255, 255, 255, 0.95); box-shadow: inset 0 0 0 1px var(--line); font-size: 16px; outline: none; }
+
+/* ---------- リラの絵(UFOと宇宙人) ---------- */
+.lila-av { position: relative; flex: none; }
+.lila-av img { position: absolute; display: block; }
+.lila-ufo { position: relative; flex: none; }
+.lila-ufo-in { position: relative; animation: lila-bob 3.2s ease-in-out infinite; }
+.lila-ufo img.base, .lila-ufo img.body, .lila-ufo img.glass { display: block; width: 100%; }
+.lila-ufo img.body, .lila-ufo img.glass { position: absolute; left: 0; top: 0; }
+.lila-ufo img.body { clip-path: inset(47% 0 0 0); }
+.lila-ufo img.glass { clip-path: inset(0 0 53% 0); opacity: 0.25; }
+.lila-ufo .seat { position: absolute; left: 0; right: 0; overflow: hidden; }
+.lila-bdg { position: relative; width: 30px; height: 30px; flex: none; color: #7a4700; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding-top: 3px; z-index: 2; filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.9)); }
+.lila-bdg::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 40% 35%, #fffbe0, #ffe27a 45%, #f6b93b); clip-path: polygon(50% 2%, 62% 34%, 97% 36%, 69% 57%, 80% 92%, 50% 72%, 20% 92%, 31% 57%, 3% 36%, 38% 34%); }
+@keyframes lila-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-6px) rotate(2deg); } }
+@keyframes lila-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes lila-vb { from { transform: scaleY(0.45); } to { transform: scaleY(1); } }
+
+/* ---------- おはなし(イラスト/リスト) ---------- */
+.talk-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.talk-fil { flex: none; display: flex; gap: 8px; padding: 0 14px 10px; overflow-x: auto; }
+.talk-chip { flex: none; min-height: 36px; padding: 0 16px; border-radius: 18px; background: rgba(255, 255, 255, 0.8); color: var(--brand); font-size: 14px; font-weight: 700; white-space: nowrap; }
+.talk-chip.on { background: var(--brand); color: #fff; }
+.talk-sky { position: relative; flex: 1; min-height: 0; background-size: cover; background-position: center; background-color: #b9a8ee; overflow: hidden; }
+.talk-scroll { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.talk-float-in { position: relative; }
+.talk-fb { position: absolute; display: flex; flex-direction: column; align-items: center; animation: lila-float 5.5s ease-in-out infinite; }
+.talk-fb-ic { position: relative; }
+.talk-fb-ic .lila-bdg { position: absolute; top: -10px; right: -12px; }
+.talk-fb.new .talk-fb-ic { filter: drop-shadow(0 0 6px #ffefc0); }
+.talk-fb-n { margin-top: 4px; max-width: 100%; font-weight: 700; color: #fff; text-shadow: 0 1px 5px rgba(60, 40, 140, 0.95), 0 0 2px rgba(60, 40, 140, 0.9); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk-fb-t { color: #fff; text-shadow: 0 1px 4px rgba(60, 40, 140, 0.95), 0 0 2px rgba(60, 40, 140, 0.9); }
+.ufo-group { position: relative; }
+.say-wrap { display: flex; flex-direction: column; align-items: center; max-width: 100%; margin-bottom: 4px; }
+.say { display: flex; align-items: center; gap: 3px; max-width: 100%; min-height: 26px; padding: 3px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.94); color: var(--ink); box-shadow: 0 2px 8px rgba(90, 70, 170, 0.25); overflow: hidden; white-space: nowrap; }
+.say.big { padding: 5px 9px; border-radius: 18px; }
+.say-t { overflow: hidden; text-overflow: ellipsis; }
+.say-who { flex: none; color: var(--sub); }
+.say-img { display: block; border-radius: 8px; object-fit: cover; background: #fff; }
+.say-img.stamp { object-fit: contain; background: transparent; }
+.say-tail { width: 0; height: 0; margin-top: -1px; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid rgba(255, 255, 255, 0.94); }
+.vmark { display: flex; align-items: center; gap: 2px; }
+.vmark i { display: block; width: 3px; border-radius: 2px; background: var(--brand); animation: lila-vb 1s ease-in-out infinite alternate; }
+.vmark-t { margin-left: 4px; }
+.talk-list { padding: 8px 10px 76px; }
+.talk-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 76px; margin-bottom: 8px; padding: 8px 14px; border-radius: 22px; background: rgba(255, 255, 255, 0.9); box-shadow: 0 2px 10px rgba(90, 70, 170, 0.18); text-align: left; }
+.talk-row.new { background: #fffdf2; box-shadow: 0 0 0 2px #f6dc90, 0 2px 12px rgba(240, 200, 90, 0.4); }
+.talk-row-ic { flex: none; width: 60px; display: flex; align-items: center; justify-content: center; }
+.talk-row .lila-ufo-in { animation: none; }
+.talk-hint { position: absolute; left: 0; right: 0; padding: 0 20px; text-align: center; font-size: 12px; line-height: 1.7; color: #fff; text-shadow: 0 1px 6px rgba(60, 40, 140, 0.95); pointer-events: none; }
+.talk-hint.mid { top: 38%; font-size: 14px; }
+.talk-seg { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 200; display: flex; padding: 3px; border-radius: 99px; background: rgba(255, 255, 255, 0.95); box-shadow: 0 2px 12px rgba(90, 70, 170, 0.3); }
+.talk-seg button { min-height: 40px; padding: 0 20px; border-radius: 99px; font-size: 14px; font-weight: 700; color: var(--brand); white-space: nowrap; }
+.talk-seg button.on { background: var(--brand); color: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .lila-ufo-in, .talk-fb, .vmark i { animation: none; }
+}
