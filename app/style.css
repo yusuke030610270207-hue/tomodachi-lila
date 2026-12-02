@@ -433,3 +433,28 @@ input { font: inherit; color: var(--ink); }
 .news-head .top-ufo { width: 56px; }
 .friend-ask { display: flex; gap: 6px; flex: 1 1 100%; }
 .friend-ask input { flex: 1; min-width: 0; min-height: 42px; padding: 0 14px; border: 0; border-radius: 21px; background: rgba(255, 255, 255, 0.95); font-size: 16px; }
+.none-item { font-size: 13px; color: var(--sub); }
+
+/* ---------- 星のけしき・もようがえ・けいじばん・みんなの木・おえかき ---------- */
+.scene { position: relative; flex: none; width: 100%; aspect-ratio: 1 / 1.05; border-radius: 26px; overflow: hidden; background-size: cover; background-position: center 62%; touch-action: pan-y; }
+.scene.edit { touch-action: none; }
+.deco { position: absolute; transform: translate(-50%, -85%); pointer-events: none; }
+.scene.edit .deco { pointer-events: auto; cursor: grab; touch-action: none; }
+.deco.sel { filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 5px var(--brand)); }
+.post-audio { width: 100%; }
+.post-img.draw { border-radius: 20px; box-shadow: 0 0 0 1px var(--line); }
+.post-rx { margin-top: -2px; }
+.rx-add { color: var(--brand); font-size: 16px; }
+.stamp-tray.in-card, .stamp-pend.in-card { border-radius: 16px; border: 0; }
+.seed-form { flex-direction: row; align-items: center; gap: 8px; }
+.seed-form input { flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border: 0; border-radius: 22px; background: rgba(255, 255, 255, 0.95); font-size: 16px; }
+.seed-list { display: flex; flex-direction: column; gap: 10px; }
+.seed { flex-direction: row; align-items: center; gap: 8px; padding: 12px 16px; }
+.seed.done { background: #fffdf2; }
+.seed-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.tree { position: relative; flex: none; height: 300px; border-radius: 26px; overflow: hidden; background-size: cover; background-position: center 70%; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 64px; }
+.tree-img { display: block; transition: width 0.4s; }
+.tree-seed { position: absolute; bottom: 44px; }
+.tree-cap { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 6px 12px; border-radius: 16px; background: rgba(255, 255, 255, 0.9); font-size: 13px; text-align: center; color: var(--ink); }
+.draw-pad { flex: none; display: block; width: 100%; aspect-ratio: 600 / 640; border-radius: 22px; background: #fffaf2; box-shadow: 0 0 0 2px #fff, 0 4px 18px rgba(90, 70, 170, 0.2); touch-action: none; }
+.draw-cap { flex: none; min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: rgba(255, 255, 255, 0.95); font-size: 16px; }
