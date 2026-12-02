@@ -1,4 +1,4 @@
--- 高次元SNS リラ ステップ3: きせかえ・今日の自分・星・リアクション・ともだち・星あつめ
+-- 高次元SNS リラ ステップ3: きせかえ・今日のきもち・星・リアクション・ともだち・星あつめ
 -- Supabase の「SQL Editor」に全文を貼り付けて、Run を押します。
 -- schema.sql と step2.sql を実行したあとに使います。何度実行しても大丈夫なように書いてあります。
 -- 今あるデータ(メッセージ・投稿・部活など)は消えません。保存する場所を足すだけです。
@@ -6,19 +6,20 @@
 -- ========== プロフィールに足すもの ==========
 
 alter table public.profiles add column if not exists look jsonb not null default '{}'::jsonb;   -- きせかえ(はだの色・あたま・ふく・UFO・ひょうじょう・もちもの・せなか)
-alter table public.profiles add column if not exists today jsonb not null default '{}'::jsonb;  -- 今日の自分(日付・ひとこと・色・マーク・音)
+alter table public.profiles add column if not exists today jsonb not null default '{}'::jsonb;  -- 今日のきもち(日付・ひとこと・色・マーク・音)
 alter table public.profiles add column if not exists intro text not null default '';            -- じこしょうかい
 alter table public.profiles add column if not exists doing text not null default '';            -- いまやっていること
-alter table public.profiles add column if not exists together text not null default '';         -- みんなでやりたいこと
-alter table public.profiles add column if not exists want_friend text not null default '';      -- こんな友だちがほしい
+alter table public.profiles add column if not exists together text not null default '';         -- こんなことしたい
+alter table public.profiles add column if not exists want_friend text not null default '';      -- こんな仲間を探している
 alter table public.profiles add column if not exists fav_color text not null default '';        -- すきな色(プロフィールの背景)
+alter table public.profiles add column if not exists fav_food text not null default '';         -- すきな食べもの
+alter table public.profiles add column if not exists extras jsonb not null default '[]'::jsonb; -- 自分で増やした欄(名前と中身のならび)
+-- (すきなこと は、ステップ2で作った likes をそのまま使う)
 
 -- ========== 星(今の「部活」)に足すもの ==========
 
 alter table public.clubs add column if not exists genre text not null default '';             -- ジャンル
 alter table public.clubs add column if not exists about text not null default '';             -- 星のこと(テーマ・説明)
-alter table public.clubs add column if not exists welcome text not null default '';           -- こんな人を歓迎
-alter table public.clubs add column if not exists promise text not null default '';           -- 星のやくそく
 alter table public.clubs add column if not exists theme integer not null default 0;           -- 星の見た目(0 は自動)
 alter table public.clubs add column if not exists bg text not null default '';                -- 星の中の背景
 alter table public.clubs add column if not exists deco jsonb not null default '[]'::jsonb;    -- 星に置いたもの(かざり・どうぶつ・しょくぶつ)
