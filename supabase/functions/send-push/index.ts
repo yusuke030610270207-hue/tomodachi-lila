@@ -18,6 +18,7 @@ function previewOf(m: { kind: string; body: string | null }): string {
   if (m.kind === "text") return (m.body ?? "").slice(0, 120);
   if (m.kind === "image") return "画像を送りました";
   if (m.kind === "voice") return "音声メッセージ";
+  if (m.kind === "stamp") return "スタンプを送りました";
   return "ファイルを送りました";
 }
 

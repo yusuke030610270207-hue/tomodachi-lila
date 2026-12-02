@@ -220,7 +220,7 @@ async function onUserChange() {
     if (error) throw error;
     S.me = me;
     S.lastRead = readLastRead();
-    await Promise.all([loadPeople(), loadConvs(), loadPoints()]);
+    await Promise.all([loadPeople(), loadConvs(), loadPoints(), loadFriends()]);
     subscribeRealtime();
     syncPush();
     route();
@@ -318,6 +318,11 @@ function markRead(conv) {
   }
   conv.unread = 0;
   refreshBadge();
+  // 相手に「既読」がわかるように、どこまで読んだかを残す
+  if (supabase && S.me) {
+    supabase.from("conversation_members").update({ last_read_at: new Date().toISOString() })
+      .eq("conversation_id", conv.id).eq("user_id", S.me.id).then(() => {}, () => {});
+  }
 }
 
 // ホーム画面のアイコンに、未読の合計を出す(ホーム画面に追加したアプリで動きます)
@@ -398,6 +403,7 @@ function route() {
   if (!S.me) return;
   S.nav += 1;
   S.chat = null;
+  if (S.clubChannel) { supabase.removeChannel(S.clubChannel); S.clubChannel = null; }
   const parts = (location.hash || "#/").split("/");
   const a = parts[1];
   const b = parts[2];
@@ -408,7 +414,8 @@ function route() {
   if (a === "feed") return showHome();
   if (a === "today") return showToday();
   if (a === "closet") return showCloset();
-  if (a === "clubs") return b ? showClub(b) : showClubs();
+  if (a === "clubs") return b ? (parts[3] === "talk" ? showClubTalk(b) : parts[3] === "edit" ? showClubEdit(b) : showClub(b)) : showClubs();
+  if (a === "news") return showNews();
   if (a === "u" && b) return showProfile(b);
   if (a === "me") return b === "edit" ? showProfileEdit() : showProfile(S.me.id);
   if (a === "new") return showNew();
@@ -507,7 +514,9 @@ function showList() {
     brandbar(),
     h("div", { class: "page-title split" },
       h("div", {}, h("h1", {}, "おはなし"), h("p", {}, "近くにいるほど、さいきん話した人")),
-      iconBtn("新しいおはなしをはじめる", ICON.plus, () => { location.hash = "#/new"; })),
+      h("div", { class: "title-btns" },
+        h("a", { class: "news-btn", href: "#/news", "aria-label": "おしらせ" + (newsCount() ? ` ${newsCount()}件` : "") }, h("img", { src: ART("ic14"), alt: "" }), starBadge(newsCount())),
+        iconBtn("新しいおはなしをはじめる", ICON.plus, () => { location.hash = "#/new"; }))),
     pushBanner(),
     body,
     tabbar("talks")));
@@ -709,7 +718,7 @@ async function showChat(cid) {
   const b = safeColor(partner.color_b, "#ffe0bd");
 
   const scroll = h("div", { class: "chat-scroll" });
-  const chat = { cid, scroll, seen: new Set(), lastDay: "", stick: true, loaded: false, pending: [] };
+  const chat = { cid, scroll, seen: new Set(), lastDay: "", stick: true, loaded: false, pending: [], byId: new Map(), rx: new Map(), open: null, reply: null, readAt: "", others: Math.max(1, conv.members.length - 1), kind: "message" };
   S.chat = chat;
   scroll.addEventListener("scroll", () => {
     chat.stick = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140;
@@ -753,6 +762,16 @@ async function showChat(cid) {
     return h("button", { type: "button", "aria-label": "スタンプ" + (i + 1), onclick: () => { picked = key; pendImg.src = ART(key); pend.hidden = false; } }, h("img", { src: ART(key), alt: "", loading: "lazy" }));
   }));
 
+  const replyBar = h("div", { class: "reply-bar", hidden: true });
+  chat.setReply = (m) => {
+    chat.reply = m;
+    replyBar.hidden = !m;
+    if (m) {
+      replyBar.replaceChildren(h("span", {}, personById(m.sender_id).name + " に返信：" + previewOf(m).slice(0, 30)),
+        h("button", { type: "button", class: "secondary small", onclick: () => chat.setReply(null) }, "やめる"));
+      input.focus();
+    }
+  };
   const form = h("form", {
     class: "composer",
     onsubmit: async (e) => {
@@ -760,9 +779,12 @@ async function showChat(cid) {
       const body = input.value.trim();
       if (!body) return;
       input.value = "";
+      const row = { conversation_id: conv.id, sender_id: S.me.id, kind: "text", body };
+      if (chat.reply) row.reply_to = chat.reply.id;
+      chat.setReply(null);
       const { data, error } = await supabase
         .from("messages")
-        .insert({ conversation_id: conv.id, sender_id: S.me.id, kind: "text", body })
+        .insert(row)
         .select()
         .single();
       if (!error && data) { addPoint("send", data.id); addPoint("talk", conv.id); }
@@ -788,7 +810,7 @@ async function showChat(cid) {
     conv.kind === "group" ? avatar({ name: convName(conv) }, 42) : h("div", { class: "top-ufo" }, ufoOf(partner, 46)),
     h("h2", {}, convName(conv))),
   scroll,
-  pend, tray,
+  replyBar, pend, tray,
   form));
 
   const { data, error } = await supabase
@@ -804,6 +826,13 @@ async function showChat(cid) {
   chat.pending = [];
   if (!chat.seen.size) scroll.append(h("div", { class: "empty", id: "empty-chat" }, "最初のひとことを送ってみましょう"));
   scrollBottom();
+  loadReactions(chat);
+  loadReadState(chat);
+  // 開いているあいだ、既読とリアクションをときどき見なおす
+  const timer = setInterval(() => {
+    if (S.chat !== chat) return clearInterval(timer);
+    if (document.visibilityState === "visible") { loadReadState(chat); loadReactions(chat); }
+  }, 15000);
   markRead(S.convs.find((c) => c.id === cid) || conv);
 }
 
@@ -843,7 +872,6 @@ function renderMessage(m) {
     const isStamp = m.body === "stamp";
     const img = h("img", { class: "pic", alt: isAura ? "今日のイメージ" : isStamp ? "スタンプ" : "送られた画像" });
     img.addEventListener("load", () => { if (chat.stick) scrollBottom(); });
-    img.addEventListener("click", () => openViewer(m.file_path));
     signedUrl(m.file_path).then((u) => { if (u) img.src = u; });
     content = h("div", { class: "pic-wrap" + (isAura ? " aura" : isStamp ? " stamp" : "") }, img);
   } else if (m.kind === "stamp" && /^sp(0[1-9]|1[0-6])$/.test(m.body || "")) {
@@ -851,8 +879,76 @@ function renderMessage(m) {
   } else {
     content = h("div", { class: "bubble" }, m.body || previewOf(m));
   }
-  chat.scroll.append(h("div", { class: "msg " + (mine ? "mine" : "theirs") }, mine ? [time, content] : [content, time]));
+  chat.byId.set(m.id, m);
+  const quoted = m.reply_to ? chat.byId.get(m.reply_to) : null;
+  const quote = quoted ? h("div", { class: "quote" }, personById(quoted.sender_id).name + "：" + previewOf(quoted).slice(0, 40)) : null;
+  const tap = h("button", { class: "msg-tap", type: "button", "aria-label": "リアクションや返信", onclick: () => { chat.open = chat.open === m.id ? null : m.id; drawReactions(chat); } }, content);
+  const read = mine ? h("span", { class: "read", "data-at": m.created_at }) : null;
+  const side = h("div", { class: "msg-side" }, read, time);
+  const col = h("div", { class: "msg-col" }, !mine && chat.others > 1 ? h("div", { class: "msg-name" }, personById(m.sender_id).name) : null, quote, tap, h("div", { class: "rx", "data-id": m.id }));
+  chat.scroll.append(h("div", { class: "msg " + (mine ? "mine" : "theirs") }, mine ? [side, col] : [col, side]));
+  drawReadMarks(chat);
   if (chat.stick || mine) scrollBottom();
+}
+
+/* ---------- リアクション・既読 ---------- */
+
+const REACTS = [4, 2, 1, 11, 12, 16, 9, 10]; // きもちマークの番号
+async function loadReactions(chat) {
+  const ids = [...chat.byId.keys()];
+  if (!ids.length) return;
+  const { data, error } = await supabase.from("reactions").select("target_id, user_id, mark").eq("target_type", chat.kind).in("target_id", ids.slice(-200));
+  if (error || S.chat !== chat) return;
+  chat.rx = new Map();
+  (data || []).forEach((r) => { if (!chat.rx.has(r.target_id)) chat.rx.set(r.target_id, []); chat.rx.get(r.target_id).push(r); });
+  drawReactions(chat);
+}
+async function toggleReaction(chat, id, mark) {
+  const list = chat.rx.get(id) || [];
+  const mine = list.find((r) => r.user_id === S.me.id && r.mark === mark);
+  const q = mine
+    ? supabase.from("reactions").delete().eq("target_type", chat.kind).eq("target_id", id).eq("user_id", S.me.id).eq("mark", mark)
+    : supabase.from("reactions").insert({ target_type: chat.kind, target_id: id, user_id: S.me.id, mark });
+  const { error } = await q;
+  if (error) return toast("できませんでした: " + jpError(error));
+  if (!mine) addPoint("react", id + ":" + mark);
+  chat.rx.set(id, mine ? list.filter((r) => r !== mine) : [...list, { target_id: id, user_id: S.me.id, mark }]);
+  chat.open = null;
+  drawReactions(chat);
+}
+function drawReactions(chat) {
+  chat.scroll.querySelectorAll(".rx").forEach((box) => {
+    const id = box.dataset.id;
+    const list = chat.rx.get(id) || [];
+    const marks = [...new Set(list.map((r) => r.mark))];
+    const kids = marks.map((mk) => {
+      const who = list.filter((r) => r.mark === mk);
+      return h("button", { type: "button", class: "rx-chip" + (who.some((r) => r.user_id === S.me.id) ? " mine" : ""), "aria-label": `リアクション ${who.length}`, onclick: () => toggleReaction(chat, id, mk) },
+        h("img", { src: markArt(mk), alt: "" }), String(who.length));
+    });
+    if (chat.open === id) {
+      kids.push(h("div", { class: "rx-pick" },
+        REACTS.map((mk) => h("button", { type: "button", "aria-label": "リアクションをつける", onclick: () => toggleReaction(chat, id, mk) }, h("img", { src: markArt(mk), alt: "" }))),
+        chat.setReply ? h("button", { type: "button", class: "rx-reply", onclick: () => { chat.open = null; drawReactions(chat); chat.setReply(chat.byId.get(id)); } }, "返信") : null,
+        chat.kind === "message" && (chat.byId.get(id) || {}).kind === "image" && chat.byId.get(id).file_path
+          ? h("button", { type: "button", class: "rx-reply", onclick: () => openViewer(chat.byId.get(id).file_path) }, "大きく見る") : null));
+    }
+    box.replaceChildren(...kids);
+  });
+}
+async function loadReadState(chat) {
+  if (chat.kind !== "message") return;
+  const { data, error } = await supabase.from("conversation_members").select("user_id, last_read_at").eq("conversation_id", chat.cid);
+  if (error || S.chat !== chat) return;
+  chat.reads = (data || []).filter((r) => r.user_id !== S.me.id && r.last_read_at).map((r) => r.last_read_at);
+  drawReadMarks(chat);
+}
+function drawReadMarks(chat) {
+  const reads = chat.reads || [];
+  chat.scroll.querySelectorAll(".read").forEach((el) => {
+    const n = reads.filter((at) => at >= el.dataset.at).length;
+    el.textContent = n ? (chat.others > 1 ? `既読${n}` : "既読") : "";
+  });
 }
 
 /* ---------- 画像 ---------- */
@@ -1252,7 +1348,7 @@ const SOC = { clubs: [], members: [], progress: [], loaded: false, ready: true }
 async function loadClubs() {
   const [c, m, p] = await Promise.all([
     supabase.from("clubs").select("*").order("created_at"),
-    supabase.from("club_members").select("club_id, user_id"),
+    supabase.from("club_members").select("club_id, user_id, role"),
     supabase.from("club_progress").select("club_id, user_id, amount"),
   ]);
   const err = c.error || m.error || p.error;
@@ -1572,7 +1668,13 @@ async function showClub(cid) {
           joined ? plus : null)),
       h("section", { class: "panel" },
         h("div", { class: "club-foot" }, memberFaces(members, 34), h("span", { class: "post-time" }, members.length + "人"), h("span", { style: "flex:1" }), joinBtn)),
-      joined ? composer(c.id) : null,
+      joined ? h("div", { class: "make-row" },
+        h("a", { class: "primary small linkbtn", href: `#/clubs/${c.id}/talk` }, "星のおはなし"),
+        isClubAdmin(c.id) ? h("a", { class: "secondary small linkbtn", href: `#/clubs/${c.id}/edit` }, "星のせってい") : null) : "",
+      c.genre || c.about ? h("section", { class: "panel" },
+        c.genre ? h("div", { class: "chips-row" }, h("span", { class: "tag" }, c.genre)) : null,
+        c.about ? h("p", { class: "pre" }, c.about) : null) : "",
+      joined ? composer(c.id) : "",
       h("h3", { class: "section-title" }, posts.length ? "この星の投稿" : "まだ投稿がありません"),
       ...posts.map(postCard));
   } catch (err) {
@@ -1624,7 +1726,9 @@ async function showProfile(uid) {
         h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/closet"; } }, "きせかえ部屋"),
         h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/me/edit"; } }, "プロフィール"),
         h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/settings"; } }, "設定"))
-      : h("button", { class: "primary small", type: "button", onclick: () => startDm(p.id) }, "おはなしする"));
+      : h("div", { class: "make-row" },
+        h("button", { class: "primary small", type: "button", onclick: () => startDm(p.id) }, "おはなしする"),
+        friendButton(p)));
 
   const likes = Array.isArray(p.likes) ? p.likes : [];
   const extras = Array.isArray(p.extras) ? p.extras.filter((x) => x && x.label && x.value) : [];
@@ -1998,6 +2102,213 @@ function showCloset() {
       h("p", { class: "closet-note" }, `いまは Lv${lv}「${titleOf(lv)}」。星をあつめると、えらべるものがふえるよ`),
       tabs, grid, save)));
   draw();
+}
+
+/* ---------- 星のおはなし・星のせってい ---------- */
+
+const roleOf = (cid, uid) => (SOC.members.find((x) => x.club_id === cid && x.user_id === uid) || {}).role || "";
+const isClubAdmin = (cid) => ["owner", "sub"].includes(roleOf(cid, S.me.id));
+const GENRES = ["自然", "どうぶつ", "音楽", "ものづくり", "たべもの", "旅", "からだ", "こころ", "まなび", "あそび", "くらし", "そのほか"];
+
+async function showClubTalk(cid) {
+  S.view = { name: "club-talk", cid };
+  const nav = S.nav;
+  try { if (!SOC.loaded) await loadClubs(); } catch (_) { /* 下で判断する */ }
+  if (nav !== S.nav) return;
+  const c = SOC.clubs.find((x) => x.id === cid);
+  if (!c || !inClub(cid)) { location.hash = "#/clubs/" + cid; return; }
+  const key = "club:" + cid;
+  const scroll = h("div", { class: "chat-scroll" });
+  const chat = { cid: key, scroll, seen: new Set(), lastDay: "", stick: true, loaded: true, pending: [], byId: new Map(), rx: new Map(), open: null, reply: null, others: Math.max(2, clubMembers(cid).length - 1), kind: "club_message" };
+  S.chat = chat;
+  scroll.addEventListener("scroll", () => { chat.stick = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140; });
+  const shape = (m) => ({ ...m, conversation_id: key });
+  const send = async (row) => {
+    if (chat.reply) row.reply_to = chat.reply.id;
+    chat.setReply(null);
+    const { data, error } = await supabase.from("club_messages").insert({ club_id: cid, sender_id: S.me.id, ...row }).select().single();
+    if (error) { toast("送れませんでした: " + jpError(error)); return false; }
+    addPoint("send", data.id);
+    renderMessage(shape(data));
+    return true;
+  };
+  const input = h("input", { class: "text-in", type: "text", placeholder: "星のみんなへ", "aria-label": "メッセージ", autocomplete: "off", enterKeyHint: "send" });
+  const replyBar = h("div", { class: "reply-bar", hidden: true });
+  chat.setReply = (m) => {
+    chat.reply = m;
+    replyBar.hidden = !m;
+    if (m) {
+      replyBar.replaceChildren(h("span", {}, personById(m.sender_id).name + " に返信：" + previewOf(m).slice(0, 30)),
+        h("button", { type: "button", class: "secondary small", onclick: () => chat.setReply(null) }, "やめる"));
+      input.focus();
+    }
+  };
+  let picked = "";
+  const pendImg = h("img", { alt: "えらんだスタンプ" });
+  const pend = h("div", { class: "stamp-pend", hidden: true }, pendImg, h("span", {}, "これをおくる？"),
+    h("button", { class: "secondary small", type: "button", onclick: () => { pend.hidden = true; } }, "やめる"),
+    h("button", { class: "primary small", type: "button", onclick: () => { pend.hidden = true; tray.hidden = true; send({ kind: "stamp", body: picked }); } }, "おくる"));
+  const tray = h("div", { class: "stamp-tray", hidden: true }, Array.from({ length: 16 }, (_, i) => {
+    const k = "sp" + pad(i + 1);
+    return h("button", { type: "button", "aria-label": "スタンプ" + (i + 1), onclick: () => { picked = k; pendImg.src = ART(k); pend.hidden = false; } }, h("img", { src: ART(k), alt: "", loading: "lazy" }));
+  }));
+  const form = h("form", { class: "composer", onsubmit: async (e) => {
+    e.preventDefault();
+    const body = input.value.trim();
+    if (!body) return;
+    input.value = "";
+    if (!(await send({ kind: "text", body }))) input.value = body;
+  } },
+  h("button", { class: "icon-btn", type: "button", "aria-label": "リラのスタンプ", onclick: () => { tray.hidden = !tray.hidden; pend.hidden = true; } }, h("img", { src: ART("sp01"), alt: "", style: "width:30px" })),
+  input, h("button", { class: "send-btn", type: "submit", "aria-label": "送る" }, svg(ICON.send)));
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/clubs/" + cid; }), h("img", { src: starArt(c), alt: "", style: "width:42px" }), h("h2", {}, c.name)),
+    scroll, replyBar, pend, tray, form));
+  const { data, error } = await supabase.from("club_messages").select("*").eq("club_id", cid).order("created_at", { ascending: false }).limit(100);
+  if (nav !== S.nav) return;
+  if (error) return scroll.append(h("div", { class: "empty" }, missingTable(error) ? "星のおはなしは、まだ準備中です" : "読み込めませんでした"));
+  (data || []).reverse().forEach((m) => renderMessage(shape(m)));
+  if (!chat.seen.size) scroll.append(h("div", { class: "empty", id: "empty-chat" }, "星のみんなに、最初のひとことを送ってみましょう"));
+  scrollBottom();
+  loadReactions(chat);
+  S.clubChannel = supabase.channel("club-" + cid)
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "club_messages", filter: "club_id=eq." + cid }, (payload) => { if (S.chat === chat) renderMessage(shape(payload.new)); })
+    .subscribe();
+}
+
+async function showClubEdit(cid) {
+  S.view = { name: "club-edit", cid };
+  const nav = S.nav;
+  try { await loadClubs(); } catch (_) { /* 下で判断する */ }
+  if (nav !== S.nav) return;
+  const c = SOC.clubs.find((x) => x.id === cid);
+  if (!c || !isClubAdmin(cid)) { location.hash = "#/clubs/" + cid; return; }
+  const owner = roleOf(cid, S.me.id) === "owner";
+  const draft = { genre: c.genre || "", theme: c.theme || 0 };
+  const name = h("input", { type: "text", maxLength: 40, value: c.name, "aria-label": "星の名前" });
+  const about = h("textarea", { rows: 4, maxLength: 600, placeholder: "どんな星？ どんな人に来てほしい？", "aria-label": "星のこと" });
+  about.value = c.about || "";
+  const goal = h("input", { type: "text", maxLength: 80, value: c.goal || "", "aria-label": "いっしょの目標" });
+  const target = h("input", { type: "number", min: 1, max: 1000, value: c.target, "aria-label": "目標の数" });
+  const unit = h("input", { type: "text", maxLength: 4, value: c.unit || "回", "aria-label": "単位" });
+  const genreBox = h("div", { class: "chips-row" });
+  const themeBox = h("div", { class: "closet-grid" });
+  const roleBox = h("div", { class: "role-list" });
+  const draw = () => {
+    genreBox.replaceChildren(...GENRES.map((g) => h("button", { type: "button", class: "talk-chip" + (draft.genre === g ? " on" : ""), "aria-pressed": String(draft.genre === g), onclick: () => { draft.genre = draft.genre === g ? "" : g; draw(); } }, g)));
+    themeBox.replaceChildren(...Array.from({ length: 12 }, (_, i) => h("button", { type: "button", class: "closet-item" + (draft.theme === i + 1 ? " on" : ""), "aria-label": `星の見た目${i + 1}`, "aria-pressed": String(draft.theme === i + 1), onclick: () => { draft.theme = i + 1; draw(); } },
+      h("img", { src: starArt({ theme: i + 1 }), alt: "" }))));
+    roleBox.replaceChildren(...clubMembers(cid).map((uid) => {
+      const r = roleOf(cid, uid);
+      const label = r === "owner" ? "代表" : r === "sub" ? "副代表" : "なかま";
+      const btn = owner && r !== "owner" ? h("button", { type: "button", class: "secondary small", onclick: async () => {
+        const { error } = await supabase.from("club_members").update({ role: r === "sub" ? "member" : "sub" }).eq("club_id", cid).eq("user_id", uid);
+        if (error) return toast("変えられませんでした: " + jpError(error));
+        await loadClubs();
+        draw();
+      } }, r === "sub" ? "副代表をはずす" : "副代表にする") : null;
+      return h("div", { class: "role-row" }, h("span", { class: "role-name" }, personById(uid).name), h("span", { class: "tag" }, label), btn);
+    }));
+  };
+  const save = h("button", { class: "primary", type: "button" }, "保存する");
+  save.addEventListener("click", async () => {
+    if (!name.value.trim()) return name.focus();
+    save.disabled = true;
+    const row = { name: name.value.trim(), about: about.value.trim(), genre: draft.genre, theme: draft.theme, goal: goal.value.trim() || "これから決める",
+      target: Math.max(1, Math.min(1000, parseInt(target.value, 10) || 20)), unit: unit.value.trim() || "回" };
+    const { error } = await supabase.from("clubs").update(row).eq("id", cid);
+    save.disabled = false;
+    if (error) return toast("保存できませんでした: " + jpError(error));
+    SOC.loaded = false;
+    toast("保存しました");
+    location.hash = "#/clubs/" + cid;
+  });
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/clubs/" + cid; }), h("h2", {}, "星のせってい")),
+    h("div", { class: "page" },
+      h("section", { class: "panel" }, h("div", { class: "field" }, h("h3", {}, "星の名前"), name), h("div", { class: "field" }, h("h3", {}, "星のこと"), about), h("h3", {}, "ジャンル"), genreBox),
+      h("section", { class: "panel" }, h("h3", {}, "星の見た目"), themeBox),
+      h("section", { class: "panel" }, h("div", { class: "field" }, h("h3", {}, "いっしょの目標"), goal), h("div", { class: "field-row" }, h("label", {}, "目標の数", target), h("label", {}, "単位", unit))),
+      h("section", { class: "panel" }, h("h3", {}, "代表と副代表"), h("p", {}, owner ? "副代表は、星のせっていを変えられます" : "副代表を決められるのは、代表だけです"), roleBox),
+      save)));
+  draw();
+}
+
+/* ---------- ともだち・おしらせ ---------- */
+
+S.friends = [];
+async function loadFriends() {
+  const { data, error } = await supabase.from("friendships").select("*").limit(1000);
+  S.friends = error ? [] : data || [];
+  // ともだちになったら、星を2つ(相手がうけとってくれた分も、ここでもらう)
+  S.friends.filter((f) => f.status === "accepted").forEach((f) => addPoint("friend", f.id, 2));
+}
+const friendWith = (uid) => S.friends.find((f) => (f.from_id === uid && f.to_id === S.me.id) || (f.to_id === uid && f.from_id === S.me.id));
+const pendingToMe = () => S.friends.filter((f) => f.to_id === S.me.id && f.status === "pending");
+const newsCount = () => pendingToMe().length;
+
+function friendButton(p) {
+  const f = friendWith(p.id);
+  if (f && f.status === "accepted") return h("span", { class: "tag" }, "ともだち");
+  if (f && f.from_id === S.me.id) return h("span", { class: "tag" }, "ともだち申請を送ったよ");
+  if (f) return h("a", { class: "secondary small linkbtn", href: "#/news" }, "申請がきているよ");
+  const btn = h("button", { class: "secondary small", type: "button" }, "ともだち申請");
+  btn.addEventListener("click", () => {
+    const note = h("input", { type: "text", maxLength: 100, placeholder: "ひとことそえる（例：なかよくしてね）", "aria-label": "ひとこと" });
+    const go = h("button", { class: "primary small", type: "button" }, "おくる");
+    const box = h("div", { class: "friend-ask" }, note, go);
+    btn.replaceWith(box);
+    note.focus();
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      const { data, error } = await supabase.from("friendships").insert({ from_id: S.me.id, to_id: p.id, note: note.value.trim() }).select().single();
+      if (error) { go.disabled = false; return toast("送れませんでした: " + jpError(error)); }
+      S.friends.push(data);
+      box.replaceWith(h("span", { class: "tag" }, "ともだち申請を送ったよ"));
+    });
+  });
+  return btn;
+}
+
+async function showNews() {
+  S.view = { name: "news" };
+  const nav = S.nav;
+  const body = h("div", { class: "feed" }, h("div", { class: "empty" }, "読み込んでいます"));
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/talks"; }), h("h2", {}, "おしらせ")),
+    h("div", { class: "page" }, body), tabbar("talks")));
+  await loadFriends();
+  if (nav !== S.nav) return;
+  const reqs = pendingToMe();
+  const friends = S.friends.filter((f) => f.status === "accepted");
+  body.replaceChildren(
+    h("h3", { class: "section-title" }, reqs.length ? "ともだち申請がきているよ" : "いまは、あたらしいおしらせはないよ"),
+    ...reqs.map((f) => {
+      const p = personById(f.from_id);
+      const card = h("section", { class: "panel news-card" },
+        h("div", { class: "news-head" }, h("a", { href: "#/u/" + p.id, class: "top-ufo", "aria-label": p.name + "のページ" }, ufoOf(p, 56)), h("div", {}, h("h3", {}, p.name), f.note ? h("p", {}, f.note) : null)),
+        h("div", { class: "make-row" },
+          h("button", { class: "primary small", type: "button", onclick: async () => {
+            const { error } = await supabase.from("friendships").update({ status: "accepted" }).eq("id", f.id);
+            if (error) return toast("できませんでした: " + jpError(error));
+            f.status = "accepted";
+            addPoint("friend", f.id, 2);
+            toast(p.name + " と、ともだちになりました");
+            showNews();
+          } }, "ともだちになる"),
+          h("button", { class: "secondary small", type: "button", onclick: async () => {
+            const { error } = await supabase.from("friendships").delete().eq("id", f.id);
+            if (error) return toast("できませんでした: " + jpError(error));
+            S.friends = S.friends.filter((x) => x !== f);
+            showNews();
+          } }, "いまは、そっとしておく")));
+      return card;
+    }),
+    h("h3", { class: "section-title" }, `ともだち ${friends.length}人`),
+    friends.length ? h("section", { class: "panel" }, h("div", { class: "chips-row" }, friends.map((f) => {
+      const p = personById(f.from_id === S.me.id ? f.to_id : f.from_id);
+      return h("a", { class: "club-chip", href: "#/u/" + p.id }, p.name);
+    }))) : "");
 }
 
 /* ---------- スタンプを作る ---------- */
