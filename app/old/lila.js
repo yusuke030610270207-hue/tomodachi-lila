@@ -1,7 +1,7 @@
 // リラの絵の部品: UFOに乗った宇宙人(アバター)を、a/ フォルダの絵を重ねて描く
 // 絵は a/ に入っています(h=あたま、b=ふく、fx=ひょうじょう、uf=UFO、sky=空 など)
 
-export const A = (name, ext = "webp") => `a/${name}.${ext}`;
+export const A = (name, ext = "webp") => `../a/${name}.${ext}`;
 const p2 = (n) => String(n).padStart(2, "0");
 
 function el(tag, props, ...kids) {
