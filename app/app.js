@@ -3,7 +3,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
 import { EMOJIS, createStrokeEditor, renderEmojiAura, hslToHex } from "./aura.js";
 import { TEMPLATES, recognize, drawStamp, FACES, DECOS, BORDERS } from "./stamp.js";
-import { A as ART, lookOf, ufo, starBadge, alien, starArt, markArt, growArt, partArt, SKINS, HEAD_COUNT, BODY_COUNT, UFO_COUNT, FACE_COUNT } from "./lila.js";
+import { A as ART, lookOf, ufo, starBadge, alien, starArt, markArt, growArt, partArt, SKINS, HEAD_COUNT, BODY_COUNT, UFO_COUNT, FACE_COUNT, HANDS, BACKS } from "./lila.js";
 import { COLORS, CORDER, MOODS, MOOD, SOUNDS, playSound, need, LVT, titleOf } from "./lila-data.js";
 import { analyzeVoice, paintVoice, startRecording, decodeAudio, playBuffer } from "./voice.js";
 
@@ -410,11 +410,12 @@ function route() {
   if (a === "chat" && b) return showChat(b);
   if (a === "aura" && b) return showAura(b);
   if (a === "stamp" && b) return showStamp(b);
+  if (a === "draw" && b) return showDraw(b);
   if (a === "talks") return showList();
   if (a === "feed") return showHome();
   if (a === "today") return showToday();
   if (a === "closet") return showCloset();
-  if (a === "clubs") return b ? (parts[3] === "talk" ? showClubTalk(b) : parts[3] === "edit" ? showClubEdit(b) : showClub(b)) : showClubs();
+  if (a === "clubs") return b ? (parts[3] === "talk" ? showClubTalk(b) : parts[3] === "edit" ? showClubEdit(b) : parts[3] === "board" ? showClubBoard(b) : parts[3] === "tree" ? showClubTree(b) : parts[3] === "look" ? showClubLook(b) : showClub(b)) : showClubs();
   if (a === "news") return showNews();
   if (a === "u" && b) return showProfile(b);
   if (a === "me") return b === "edit" ? showProfileEdit() : showProfile(S.me.id);
@@ -1385,6 +1386,8 @@ async function loadPosts(filter) {
   if (posts.length) {
     const { data: lights } = await supabase.from("post_lights").select("post_id, user_id").in("post_id", posts.map((p) => p.id));
     posts.forEach((p) => { p.lights = (lights || []).filter((l) => l.post_id === p.id).map((l) => l.user_id); });
+    const { data: rx } = await supabase.from("reactions").select("target_id, user_id, mark").eq("target_type", "post").in("target_id", posts.map((p) => p.id));
+    posts.forEach((p) => { p.rx = (rx || []).filter((r) => r.target_id === p.id); });
   }
   return posts;
 }
@@ -1431,6 +1434,51 @@ function composer(club) {
     }
   });
 
+  // リラのスタンプ(えらぶ → たしかめる → つぶやく)
+  let picked = "";
+  const pendImg = h("img", { alt: "えらんだスタンプ" });
+  const pend = h("div", { class: "stamp-pend in-card", hidden: true }, pendImg, h("span", {}, "これをおくる？"),
+    h("button", { class: "secondary small", type: "button", onclick: () => { pend.hidden = true; } }, "やめる"),
+    h("button", { class: "primary small", type: "button", onclick: async () => {
+      pend.hidden = true; tray.hidden = true;
+      try { await createPost({ kind: "sticker", body: picked, tag, club_id: club || null }); route(); }
+      catch (err) { toast("投稿できませんでした: " + jpError(err)); }
+    } }, "おくる"));
+  const tray = h("div", { class: "stamp-tray in-card", hidden: true }, Array.from({ length: 16 }, (_, i) => {
+    const k = "sp" + pad(i + 1);
+    return h("button", { type: "button", "aria-label": "スタンプ" + (i + 1), onclick: () => { picked = k; pendImg.src = ART(k); pend.hidden = false; } }, h("img", { src: ART(k), alt: "", loading: "lazy" }));
+  }));
+  // こえ(30秒まで)
+  let rec = null;
+  const voiceBtn = h("button", { class: "secondary small", type: "button" }, "こえ");
+  const postVoice = async (blob) => {
+    voiceBtn.textContent = "こえ";
+    if (!blob || blob.size < 800) return toast("うまく録れませんでした。もういちど、ためしてみてね");
+    voiceBtn.disabled = true;
+    try {
+      const type = blob.type || "audio/mp4";
+      const path = await uploadMedia(blob, /webm/.test(type) ? "webm" : /ogg/.test(type) ? "ogg" : "m4a", type);
+      await createPost({ kind: "voice", file_path: path, body: input.value.trim(), tag, club_id: club || null });
+      input.value = "";
+      route();
+    } catch (err) {
+      toast("投稿できませんでした: " + jpError(err));
+    } finally {
+      voiceBtn.disabled = false;
+    }
+  };
+  voiceBtn.addEventListener("click", async () => {
+    if (rec) { const r = rec; rec = null; return postVoice(await r.stop()); }
+    try {
+      const r = await startRecording(30);
+      rec = r;
+      voiceBtn.textContent = "■ とめて、つぶやく";
+      r.done.then((blob) => { if (rec === r) { rec = null; postVoice(blob); } });
+    } catch (err) {
+      toast(/denied|NotAllowed/i.test(String(err && (err.name || err.message))) ? "マイクが許可されていません。端末の設定で、マイクを許可してください" : (err.message || "録音できませんでした"));
+    }
+  });
+
   return h("form", {
     class: "panel composer-card",
     onsubmit: async (e) => {
@@ -1453,9 +1501,13 @@ function composer(club) {
   h("div", { class: "chips-row" }, h("span", { class: "chips-label" }, "しるし"), tags),
   h("div", { class: "make-row" },
     h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/aura/" + target; } }, "今日のイメージ"),
-    h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/stamp/" + target; } }, "スタンプ"),
+    h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/stamp/" + target; } }, "スタンプをつくる"),
+    h("button", { class: "secondary small", type: "button", onclick: () => { tray.hidden = !tray.hidden; pend.hidden = true; } }, "リラのスタンプ"),
+    voiceBtn,
+    h("button", { class: "secondary small", type: "button", onclick: () => { location.hash = "#/draw/" + target; } }, "おえかき"),
     photoBtn,
     sendBtn),
+  pend, tray,
   fileIn);
 }
 
@@ -1467,8 +1519,15 @@ function postCard(p) {
   const glowColor = lights.length ? colorsOf(personById(lights[lights.length - 1]))[0] : null;
 
   let media = null;
-  if (p.file_path) {
-    const img = h("img", { class: "post-img " + p.kind, alt: p.kind === "aura" ? "今日のイメージ" : p.kind === "stamp" ? "スタンプ" : "写真" });
+  const sticker = p.kind === "sticker" && /^sp(0[1-9]|1[0-6])$/.test(p.body || "");
+  if (sticker) {
+    media = h("img", { class: "post-img stamp", src: ART(p.body), alt: "スタンプ" });
+  } else if (p.kind === "voice" && p.file_path) {
+    const au = h("audio", { controls: true, preload: "none", class: "post-audio", "aria-label": "こえ" });
+    mediaUrl(p.file_path).then((u) => { if (u) au.src = u; });
+    media = au;
+  } else if (p.file_path) {
+    const img = h("img", { class: "post-img " + p.kind, alt: p.kind === "aura" ? "今日のイメージ" : p.kind === "stamp" ? "スタンプ" : p.kind === "draw" ? "おえかき" : "写真" });
     mediaUrl(p.file_path).then((u) => { if (u) img.src = u; });
     if (p.kind === "photo") img.addEventListener("click", () => openViewer(p.file_path, "media"));
     media = img;
@@ -1505,8 +1564,9 @@ function postCard(p) {
         h("span", { class: "post-time" }, listTime(p.created_at))),
       p.tag ? h("span", { class: "tag" }, p.tag) : null),
     club ? h("a", { class: "club-chip", href: "#/clubs/" + club.id }, club.name) : null,
-    p.body ? h("p", { class: "post-body" }, p.body) : null,
+    p.body && !sticker ? h("p", { class: "post-body" }, p.body) : null,
     media,
+    postReactions(p, () => card.replaceWith(postCard(p))),
     h("div", { class: "post-foot" },
       lightBtn,
       h("div", { class: "dots", "aria-label": lights.length + "人の光" },
@@ -1515,6 +1575,31 @@ function postCard(p) {
       h("span", { style: "flex:1" }),
       del));
   return card;
+}
+
+// つぶやきのリアクション(おはなしと同じ、きもちマーク)
+function postReactions(p, redraw) {
+  const list = p.rx || [];
+  const toggle = async (mk) => {
+    const mine = list.find((r) => r.user_id === S.me.id && r.mark === mk);
+    const q = mine
+      ? supabase.from("reactions").delete().eq("target_type", "post").eq("target_id", p.id).eq("user_id", S.me.id).eq("mark", mk)
+      : supabase.from("reactions").insert({ target_type: "post", target_id: p.id, user_id: S.me.id, mark: mk });
+    const { error } = await q;
+    if (error) return toast("できませんでした: " + jpError(error));
+    if (!mine) addPoint("react", p.id + ":" + mk);
+    p.rx = mine ? list.filter((r) => r !== mine) : [...list, { target_id: p.id, user_id: S.me.id, mark: mk }];
+    p.rxOpen = false;
+    redraw();
+  };
+  const marks = [...new Set(list.map((r) => r.mark))];
+  return h("div", { class: "rx post-rx" },
+    marks.map((mk) => {
+      const who = list.filter((r) => r.mark === mk);
+      return h("button", { type: "button", class: "rx-chip" + (who.some((r) => r.user_id === S.me.id) ? " mine" : ""), "aria-label": `リアクション ${who.length}`, onclick: () => toggle(mk) }, h("img", { src: markArt(mk), alt: "" }), String(who.length));
+    }),
+    h("button", { type: "button", class: "rx-chip rx-add", "aria-label": "リアクションをつける", "aria-expanded": String(!!p.rxOpen), onclick: () => { p.rxOpen = !p.rxOpen; redraw(); } }, "＋"),
+    p.rxOpen ? h("div", { class: "rx-pick" }, REACTS.map((mk) => h("button", { type: "button", "aria-label": "リアクション", onclick: () => toggle(mk) }, h("img", { src: markArt(mk), alt: "" })))) : null);
 }
 
 function feed(posts) {
@@ -1653,6 +1738,7 @@ async function showClub(cid) {
 
     const mix = members.length ? members.slice(0, 3).map((id) => colorsOf(personById(id))[0]) : colorsOf(S.me);
     body.replaceChildren(
+      starScene(c, members),
       h("section", { class: "panel club-head", style: `background:${softGradient(mix.length >= 2 ? mix : [mix[0], mix[0]], 0.7)}` },
         h("img", { class: "club-star", src: starArt(c), alt: "" }),
         h("h1", { class: "club-title" }, c.name),
@@ -1670,6 +1756,9 @@ async function showClub(cid) {
         h("div", { class: "club-foot" }, memberFaces(members, 34), h("span", { class: "post-time" }, members.length + "人"), h("span", { style: "flex:1" }), joinBtn)),
       joined ? h("div", { class: "make-row" },
         h("a", { class: "primary small linkbtn", href: `#/clubs/${c.id}/talk` }, "星のおはなし"),
+        h("a", { class: "secondary small linkbtn", href: `#/clubs/${c.id}/board` }, "けいじばん"),
+        h("a", { class: "secondary small linkbtn", href: `#/clubs/${c.id}/tree` }, "みんなの木"),
+        isClubAdmin(c.id) ? h("a", { class: "secondary small linkbtn", href: `#/clubs/${c.id}/look` }, "星のもようがえ") : null,
         isClubAdmin(c.id) ? h("a", { class: "secondary small linkbtn", href: `#/clubs/${c.id}/edit` }, "星のせってい") : null) : "",
       c.genre || c.about ? h("section", { class: "panel" },
         c.genre ? h("div", { class: "chips-row" }, h("span", { class: "tag" }, c.genre)) : null,
@@ -2052,6 +2141,8 @@ const CLOSET = {
   b: mixin(nums(24), [31, 25, 33, 32, 26, 35, 27, 28, 34, 29, 30, 36]).filter((n) => n <= BODY_COUNT),
   ufo: mixin(nums(24), [25, 28, 33, 26, 29, 34, 27, 30, 35, 31, 36, 32]).filter((n) => n <= UFO_COUNT),
   ex: nums(FACE_COUNT),
+  hand: HANDS,
+  back: BACKS,
 };
 
 function showCloset() {
@@ -2062,7 +2153,7 @@ function showCloset() {
   const preview = h("div", { class: "today-preview closet-preview", style: `background-image:url(${ART("sky", "jpg")})` });
   const tabs = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "きせかえの種類" });
   const grid = h("div", { class: "closet-grid" });
-  const TABS2 = [["skin", "はだの色"], ["ex", "ひょうじょう"], ["h", "あたま"], ["b", "ふく"], ["ufo", "UFO"]];
+  const TABS2 = [["skin", "はだの色"], ["ex", "ひょうじょう"], ["h", "あたま"], ["b", "ふく"], ["hand", "もちもの"], ["back", "せなか"], ["ufo", "UFO"]];
   const draw = () => {
     const a = alien(look, 120);
     preview.replaceChildren(a, ufo(look, 130));
@@ -2234,6 +2325,348 @@ async function showClubEdit(cid) {
   draw();
 }
 
+/* ---------- 星のけしき・もようがえ ---------- */
+
+const BGS = [["island", "うかぶ島"], ["field", "草原"], ["sea", "うみ"], ["night", "よぞら"], ["sky", "そら"]];
+const DECO_SETS = [["dc", "かざり", 16], ["an", "どうぶつ", 16], ["pl", "しょくぶつ", 16]];
+const DECO_MAX = 24;
+const bgOf = (c) => (BGS.some((b) => b[0] === c.bg) ? c.bg : "island");
+// 置いたもの。変なデータが入っていても、こわれないように整える
+function decoOf(c) {
+  return (Array.isArray(c.deco) ? c.deco : [])
+    .filter((d) => d && typeof d === "object" && /^(dc|an|pl)(0[1-9]|1[0-6])$/.test(d.a || ""))
+    .slice(0, DECO_MAX)
+    .map((d) => ({ a: d.a, x: Math.max(4, Math.min(96, Number(d.x) || 50)), y: Math.max(30, Math.min(92, Number(d.y) || 70)) }));
+}
+function decoNode(d) {
+  const sc = 0.55 + (d.y - 30) / 62 * 0.6; // 手前(下)ほど大きい
+  return h("img", { class: "deco", src: ART(d.a), alt: "", style: `left:${d.x}%;top:${d.y}%;width:${56 * sc}px;z-index:${Math.round(d.y)}` });
+}
+// 星のけしき: 背景 + 置いたもの + なかまのUFO
+function starScene(c, members) {
+  const scene = h("div", { class: "scene", style: `background-image:url(${ART(bgOf(c), "jpg")})`, role: "img", "aria-label": c.name + " のけしき" });
+  decoOf(c).forEach((d) => scene.append(decoNode(d)));
+  const spots = [[50, 30], [22, 24], [78, 24], [36, 14], [64, 14], [10, 38], [90, 38]];
+  members.slice(0, spots.length).forEach((uid, i) => {
+    const u = ufoOf(personById(uid), i ? 44 : 58);
+    u.style.cssText += `;position:absolute;left:${spots[i][0]}%;top:${spots[i][1]}%;transform:translate(-50%,-50%);z-index:200`;
+    if (i > 2) u.firstChild.style.animation = "none";
+    scene.append(u);
+  });
+  return scene;
+}
+
+async function showClubLook(cid) {
+  S.view = { name: "club-look", cid };
+  const nav = S.nav;
+  try { await loadClubs(); } catch (_) { /* 下で判断する */ }
+  if (nav !== S.nav) return;
+  const c = SOC.clubs.find((x) => x.id === cid);
+  if (!c || !isClubAdmin(cid)) { location.hash = "#/clubs/" + cid; return; }
+  const draft = { bg: bgOf(c), deco: decoOf(c) };
+  let sel = -1;
+  let set = "dc";
+  const scene = h("div", { class: "scene edit" });
+  const bgBox = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "背景" });
+  const setBox = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "置くものの種類" });
+  const grid = h("div", { class: "closet-grid" });
+  const note = h("p", { class: "closet-note" });
+  const removeBtn = h("button", { class: "secondary small", type: "button", onclick: () => { if (sel >= 0) { draft.deco.splice(sel, 1); sel = -1; draw(); } } }, "えらんだものを、かたづける");
+  const draw = () => {
+    scene.style.backgroundImage = `url(${ART(draft.bg, "jpg")})`;
+    scene.replaceChildren(...draft.deco.map((d, i) => {
+      const n = decoNode(d);
+      n.classList.toggle("sel", i === sel);
+      n.setAttribute("role", "button");
+      n.setAttribute("aria-label", "置いたもの。ゆびで動かせます");
+      n.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        sel = i;
+        n.setPointerCapture(e.pointerId);
+        const box = scene.getBoundingClientRect();
+        const move = (ev) => {
+          d.x = Math.max(4, Math.min(96, (ev.clientX - box.left) / box.width * 100));
+          d.y = Math.max(30, Math.min(92, (ev.clientY - box.top) / box.height * 100));
+          const sc = 0.55 + (d.y - 30) / 62 * 0.6;
+          n.style.left = d.x + "%"; n.style.top = d.y + "%"; n.style.width = 56 * sc + "px"; n.style.zIndex = Math.round(d.y);
+        };
+        const up = () => { n.removeEventListener("pointermove", move); n.removeEventListener("pointerup", up); n.removeEventListener("pointercancel", up); draw(); };
+        n.addEventListener("pointermove", move);
+        n.addEventListener("pointerup", up);
+        n.addEventListener("pointercancel", up);
+      });
+      return n;
+    }));
+    bgBox.replaceChildren(...BGS.map(([k, label]) => h("button", { type: "button", class: "talk-chip" + (draft.bg === k ? " on" : ""), "aria-pressed": String(draft.bg === k), onclick: () => { draft.bg = k; draw(); } }, label)));
+    setBox.replaceChildren(...DECO_SETS.map(([k, label]) => h("button", { type: "button", class: "talk-chip" + (set === k ? " on" : ""), "aria-pressed": String(set === k), onclick: () => { set = k; draw(); } }, label)));
+    const count = DECO_SETS.find((x) => x[0] === set)[2];
+    grid.replaceChildren(...Array.from({ length: count }, (_, i) => {
+      const a = set + pad(i + 1);
+      return h("button", { type: "button", class: "closet-item", "aria-label": "これを置く", onclick: () => {
+        if (draft.deco.length >= DECO_MAX) return toast(`置けるのは${DECO_MAX}こまでです`);
+        draft.deco.push({ a, x: 20 + Math.random() * 60, y: 55 + Math.random() * 30 });
+        sel = draft.deco.length - 1;
+        draw();
+      } }, h("img", { src: ART(a), alt: "", loading: "lazy" }));
+    }));
+    note.textContent = `置いたもの ${draft.deco.length} / ${DECO_MAX}こ。置いたものは、ゆびで動かせるよ`;
+    removeBtn.disabled = sel < 0;
+  };
+  const save = h("button", { class: "primary", type: "button" }, "できた");
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    const deco = draft.deco.map((d) => ({ a: d.a, x: Math.round(d.x * 10) / 10, y: Math.round(d.y * 10) / 10 }));
+    const { error } = await supabase.from("clubs").update({ bg: draft.bg, deco }).eq("id", cid);
+    save.disabled = false;
+    if (error) return toast("保存できませんでした: " + jpError(error));
+    SOC.loaded = false;
+    toast("もようがえ、できました");
+    location.hash = "#/clubs/" + cid;
+  });
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/clubs/" + cid; }), h("h2", {}, "星のもようがえ")),
+    h("div", { class: "page" }, scene, note, removeBtn,
+      h("section", { class: "panel" }, h("h3", {}, "背景"), bgBox),
+      h("section", { class: "panel" }, h("h3", {}, "置くもの"), setBox, grid),
+      save)));
+  draw();
+}
+
+/* ---------- けいじばん ---------- */
+
+const BOARD_KINDS = [["album", "アルバム"], ["place", "ばしょ"], ["map", "マップ"]];
+const safeUrl = (u) => (/^https?:\/\/[^\s]+$/i.test(u || "") ? u : "");
+
+async function showClubBoard(cid) {
+  S.view = { name: "club-board", cid };
+  const nav = S.nav;
+  try { if (!SOC.loaded) await loadClubs(); } catch (_) { /* 下で判断する */ }
+  if (nav !== S.nav) return;
+  const c = SOC.clubs.find((x) => x.id === cid);
+  if (!c) { location.hash = "#/clubs"; return; }
+  const joined = inClub(cid);
+  let kind = "album";
+  let items = [];
+  const tabs = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "けいじばんの種類" });
+  const list = h("div", { class: "feed" });
+  const title = h("input", { type: "text", maxLength: 60, "aria-label": "タイトル" });
+  const text = h("textarea", { rows: 2, maxLength: 600, "aria-label": "ひとこと" });
+  const url = h("input", { type: "url", maxLength: 400, placeholder: "https://", "aria-label": "リンク" });
+  const fileIn = h("input", { type: "file", accept: "image/*", hidden: true });
+  const fileNote = h("span", { class: "post-time" });
+  let file = null;
+  fileIn.addEventListener("change", () => { file = (fileIn.files && fileIn.files[0]) || null; fileNote.textContent = file ? "写真をえらびました" : ""; });
+  const add = h("button", { class: "primary small", type: "button" }, "はる");
+  add.addEventListener("click", async () => {
+    const link = url.value.trim();
+    if (!title.value.trim() && !file) return title.focus();
+    if (link && !safeUrl(link)) return toast("リンクは https:// からはじめてね");
+    add.disabled = true;
+    try {
+      const path = file ? await uploadMedia(await downscale(file), "jpg", "image/jpeg") : null;
+      const { data, error } = await supabase.from("club_board").insert({ club_id: cid, user_id: S.me.id, kind, title: title.value.trim(), body: text.value.trim(), url: link, file_path: path }).select().single();
+      if (error) throw error;
+      addPoint("board", data.id);
+      items.unshift(data);
+      title.value = ""; text.value = ""; url.value = ""; file = null; fileIn.value = ""; fileNote.textContent = "";
+      draw();
+    } catch (err) {
+      toast("はれませんでした: " + jpError(err));
+    } finally {
+      add.disabled = false;
+    }
+  });
+  const form = joined ? h("section", { class: "panel" },
+    h("div", { class: "field" }, h("h3", {}, "タイトル"), title),
+    h("div", { class: "field" }, h("h3", {}, "ひとこと"), text),
+    h("div", { class: "field" }, h("h3", {}, "リンク（なくてもOK）"), url),
+    h("div", { class: "make-row" }, h("button", { class: "secondary small", type: "button", onclick: () => fileIn.click() }, "写真をえらぶ"), fileNote, h("span", { style: "flex:1" }), add),
+    fileIn) : "";
+  const draw = () => {
+    tabs.replaceChildren(...BOARD_KINDS.map(([k, label]) => h("button", { type: "button", class: "talk-chip" + (kind === k ? " on" : ""), "aria-pressed": String(kind === k), onclick: () => { kind = k; draw(); } }, label + " " + items.filter((x) => x.kind === k).length)));
+    title.placeholder = kind === "album" ? "いつ・どこの写真？" : kind === "place" ? "おすすめのばしょの名前" : "マップの名前";
+    url.placeholder = kind === "map" ? "Googleマップなどのリンク" : "https://";
+    const shown = items.filter((x) => x.kind === kind);
+    list.replaceChildren(...(shown.length ? shown.map((it) => {
+      const img = it.file_path ? h("img", { class: "post-img photo", alt: it.title || "写真" }) : null;
+      if (img) { mediaUrl(it.file_path).then((u) => { if (u) img.src = u; }); img.addEventListener("click", () => openViewer(it.file_path, "media")); }
+      const link = safeUrl(it.url);
+      const card = h("article", { class: "panel post" },
+        it.title ? h("h3", {}, it.title) : null,
+        img,
+        it.body ? h("p", { class: "post-body" }, it.body) : null,
+        link ? h("a", { class: "club-chip", href: link, target: "_blank", rel: "noopener noreferrer" }, kind === "map" ? "マップをひらく" : "リンクをひらく") : null,
+        h("div", { class: "post-foot" }, h("span", { class: "post-time" }, personById(it.user_id).name + "　" + listTime(it.created_at)), h("span", { style: "flex:1" }),
+          it.user_id === S.me.id || isClubAdmin(cid) ? h("button", { class: "mini-link", type: "button", onclick: async () => {
+            if (!window.confirm("これを、はがしますか？")) return;
+            const { error } = await supabase.from("club_board").delete().eq("id", it.id);
+            if (error) return toast("はがせませんでした: " + jpError(error));
+            items = items.filter((x) => x !== it);
+            draw();
+          } }, "はがす") : null));
+      return card;
+    }) : [h("div", { class: "empty" }, "まだ、なにもはられていません")]));
+  };
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/clubs/" + cid; }), h("h2", {}, "けいじばん")),
+    h("div", { class: "page" }, tabs, form, list)));
+  draw();
+  const { data, error } = await supabase.from("club_board").select("*").eq("club_id", cid).order("created_at", { ascending: false }).limit(200);
+  if (nav !== S.nav) return;
+  if (error) return list.replaceChildren(h("div", { class: "empty" }, "読み込めませんでした: " + jpError(error)));
+  items = data || [];
+  draw();
+}
+
+/* ---------- みんなの木 ---------- */
+
+async function showClubTree(cid) {
+  S.view = { name: "club-tree", cid };
+  const nav = S.nav;
+  try { if (!SOC.loaded) await loadClubs(); } catch (_) { /* 下で判断する */ }
+  if (nav !== S.nav) return;
+  const c = SOC.clubs.find((x) => x.id === cid);
+  if (!c) { location.hash = "#/clubs"; return; }
+  const joined = inClub(cid);
+  let seeds = [];
+  const tree = h("div", { class: "tree", style: `background-image:url(${ART("field", "jpg")})` });
+  const list = h("div", { class: "seed-list" });
+  const input = h("input", { type: "text", maxLength: 60, placeholder: "みんなでやりたいこと（例：草千里でピクニック）", "aria-label": "たね" });
+  const add = h("button", { class: "primary small", type: "submit" }, "たねをまく");
+  const form = joined ? h("form", { class: "panel seed-form", onsubmit: async (e) => {
+    e.preventDefault();
+    const t = input.value.trim();
+    if (!t) return input.focus();
+    add.disabled = true;
+    const { data, error } = await supabase.from("club_seeds").insert({ club_id: cid, user_id: S.me.id, title: t }).select().single();
+    add.disabled = false;
+    if (error) return toast("まけませんでした: " + jpError(error));
+    addPoint("seed", data.id, 2);
+    input.value = "";
+    seeds.unshift(data);
+    draw();
+  } }, input, add) : "";
+  const draw = () => {
+    const done = seeds.filter((x) => x.done).length;
+    const k = Math.min(1, done / 12); // 12こ咲くと、いちばん大きな木
+    tree.replaceChildren(
+      h("img", { class: "tree-img", src: ART("pl01"), alt: "", style: `width:${70 + k * 130}px` }),
+      ...seeds.filter((x) => !x.done).slice(0, 8).map((x, i) => h("img", { class: "tree-seed", src: ART("pl" + pad(9 + (i % 4))), alt: "", style: `left:${12 + (i * 11) % 78}%;width:34px` })),
+      h("div", { class: "tree-cap" }, done ? `${done}このたねが、花ひらいたよ` : "たねをまいて、かなったら「かなった！」をおしてね"));
+    list.replaceChildren(...(seeds.length ? seeds.map((sd) => h("div", { class: "panel seed" + (sd.done ? " done" : "") },
+      h("div", { class: "seed-main" }, h("b", {}, sd.title), h("span", { class: "post-time" }, personById(sd.user_id).name + "　" + listTime(sd.created_at))),
+      joined ? h("button", { class: sd.done ? "secondary small" : "primary small", type: "button", "aria-pressed": String(!!sd.done), onclick: async () => {
+        const { error } = await supabase.from("club_seeds").update({ done: !sd.done }).eq("id", sd.id);
+        if (error) return toast("できませんでした: " + jpError(error));
+        sd.done = !sd.done;
+        draw();
+      } }, sd.done ? "かなった！✓" : "かなった！") : (sd.done ? h("span", { class: "tag" }, "かなった") : null),
+      sd.user_id === S.me.id || isClubAdmin(cid) ? h("button", { class: "mini-link", type: "button", onclick: async () => {
+        if (!window.confirm("このたねを、けしますか？")) return;
+        const { error } = await supabase.from("club_seeds").delete().eq("id", sd.id);
+        if (error) return toast("けせませんでした: " + jpError(error));
+        seeds = seeds.filter((x) => x !== sd);
+        draw();
+      } }, "けす") : null)) : [h("div", { class: "empty" }, "まだ、たねがありません")]));
+  };
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("もどる", ICON.back, () => { location.hash = "#/clubs/" + cid; }), h("h2", {}, "みんなの木")),
+    h("div", { class: "page" }, tree, form, list)));
+  draw();
+  const { data, error } = await supabase.from("club_seeds").select("*").eq("club_id", cid).order("created_at", { ascending: false }).limit(200);
+  if (nav !== S.nav) return;
+  if (error) return list.replaceChildren(h("div", { class: "empty" }, "読み込めませんでした: " + jpError(error)));
+  seeds = data || [];
+  draw();
+}
+
+/* ---------- おえかき(つぶやき用) ---------- */
+
+function showDraw(target) {
+  const t = auraTarget(target);
+  if (!t || t.kind !== "post") { location.hash = "#/feed"; return; }
+  S.view = { name: "draw" };
+  const cv = h("canvas", { class: "draw-pad", width: 600, height: 640, "aria-label": "ここに、ゆびで描く" });
+  const cx = cv.getContext("2d");
+  const st = { tool: "pen", color: "#6d5fc9", size: 8, undo: [] };
+  const clear = () => { cx.fillStyle = "#fffaf2"; cx.fillRect(0, 0, 600, 640); };
+  clear();
+  const snap = () => { st.undo.push(cx.getImageData(0, 0, 600, 640)); if (st.undo.length > 12) st.undo.shift(); };
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 600, (e.clientY - r.top) / r.height * 640]; };
+  const hex = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+  // ぬりつぶし
+  const fill = (x0, y0) => {
+    const im = cx.getImageData(0, 0, 600, 640), d = im.data, W = 600, H = 640;
+    const i0 = (Math.floor(y0) * W + Math.floor(x0)) * 4;
+    const from = [d[i0], d[i0 + 1], d[i0 + 2]], to = hex(st.color);
+    if (Math.abs(from[0] - to[0]) + Math.abs(from[1] - to[1]) + Math.abs(from[2] - to[2]) < 12) return;
+    const same = (i) => Math.abs(d[i] - from[0]) + Math.abs(d[i + 1] - from[1]) + Math.abs(d[i + 2] - from[2]) < 60;
+    const stack = [[Math.floor(x0), Math.floor(y0)]];
+    const seen = new Uint8Array(W * H);
+    while (stack.length) {
+      const [x, y] = stack.pop();
+      if (x < 0 || y < 0 || x >= W || y >= H || seen[y * W + x]) continue;
+      const i = (y * W + x) * 4;
+      if (!same(i)) continue;
+      seen[y * W + x] = 1;
+      d[i] = to[0]; d[i + 1] = to[1]; d[i + 2] = to[2]; d[i + 3] = 255;
+      stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+    }
+    cx.putImageData(im, 0, 0);
+  };
+  let last = null;
+  cv.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    snap();
+    const [x, y] = at(e);
+    if (st.tool === "fill") return fill(x, y);
+    cv.setPointerCapture(e.pointerId);
+    last = [x, y];
+    cx.lineCap = "round"; cx.lineJoin = "round";
+    cx.strokeStyle = st.tool === "eraser" ? "#fffaf2" : st.color;
+    cx.lineWidth = st.tool === "eraser" ? st.size * 2.5 : st.size;
+    cx.beginPath(); cx.moveTo(x, y); cx.lineTo(x + 0.1, y + 0.1); cx.stroke();
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!last) return;
+    const [x, y] = at(e);
+    cx.beginPath(); cx.moveTo(last[0], last[1]); cx.lineTo(x, y); cx.stroke();
+    last = [x, y];
+  });
+  const end = () => { last = null; };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+  const toolBox = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "どうぐ" });
+  const colorBox = h("div", { class: "pick-grid colors" });
+  const sizeBox = h("div", { class: "talk-fil closet-tabs", role: "group", "aria-label": "ふとさ" });
+  const PEN = ["#55507a", "#6d5fc9", "#f29bb7", "#f6b93b", "#ffe27a", "#8fd3a8", "#7ec8e8", "#c9a7f0", "#f08a6c", "#a07855", "#ffffff", "#2b2640", "#bfe3c0", "#ffd6ea"];
+  const draw = () => {
+    toolBox.replaceChildren(...[["pen", "ペン"], ["fill", "ぬる"], ["eraser", "けしゴム"]].map(([k, label]) => h("button", { type: "button", class: "talk-chip" + (st.tool === k ? " on" : ""), "aria-pressed": String(st.tool === k), onclick: () => { st.tool = k; draw(); } }, label)),
+      h("button", { type: "button", class: "talk-chip", onclick: () => { const u = st.undo.pop(); if (u) cx.putImageData(u, 0, 0); } }, "もどす"),
+      h("button", { type: "button", class: "talk-chip", onclick: () => { snap(); clear(); } }, "まっさらに"));
+    colorBox.replaceChildren(...PEN.map((c) => h("button", { type: "button", class: "cpick" + (st.color === c ? " on" : ""), style: `background:${c}`, "aria-label": "色", "aria-pressed": String(st.color === c), onclick: () => { st.color = c; if (st.tool === "eraser") st.tool = "pen"; draw(); } })));
+    sizeBox.replaceChildren(...[[4, "ほそい"], [8, "ふつう"], [16, "ふとい"], [30, "ごくぶと"]].map(([n, label]) => h("button", { type: "button", class: "talk-chip" + (st.size === n ? " on" : ""), "aria-pressed": String(st.size === n), onclick: () => { st.size = n; draw(); } }, label)));
+  };
+  const caption = h("input", { class: "draw-cap", type: "text", maxLength: 100, placeholder: "ひとこと（なくてもOK）", "aria-label": "ひとこと" });
+  const send = h("button", { class: "primary", type: "button" }, "この絵を、つぶやく");
+  send.addEventListener("click", async () => {
+    if (!st.undo.length) return toast("まずは、なにか描いてみてね");
+    send.disabled = true;
+    try {
+      const path = await uploadMedia(await canvasBlob(cv, "image/png"), "png", "image/png");
+      await createPost({ kind: "draw", file_path: path, body: caption.value.trim(), club_id: t.club });
+      location.hash = t.back;
+    } catch (err) {
+      toast("投稿できませんでした: " + jpError(err));
+      send.disabled = false;
+    }
+  });
+  setScreen(h("div", { class: "screen" },
+    h("div", { class: "topbar" }, iconBtn("とじる", ICON.back, () => { location.hash = t.back; }), h("h2", {}, "おえかき")),
+    h("div", { class: "page" }, cv, toolBox, sizeBox, colorBox, caption, send)));
+  draw();
+}
+
 /* ---------- ともだち・おしらせ ---------- */
 
 S.friends = [];
@@ -2315,7 +2748,7 @@ async function showNews() {
 
 // target: トークのID、または "home" / "club-<星のID>"
 function auraTarget(target) {
-  if (target === "home") return { kind: "post", club: null, back: "#/" };
+  if (target === "home") return { kind: "post", club: null, back: "#/feed" };
   if (target.startsWith("club-")) return { kind: "post", club: target.slice(5), back: "#/clubs/" + target.slice(5) };
   const conv = S.convs.find((c) => c.id === target);
   return conv ? { kind: "dm", conv, back: "#/chat/" + conv.id } : null;

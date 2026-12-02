@@ -27,6 +27,11 @@ export const HEAD_COUNT = 48;
 export const BODY_COUNT = 36;
 export const UFO_COUNT = 36;
 export const FACE_COUNT = 24;
+// もちもの(手にもつ)と、せなか(背中につける)。0 は「なし」
+export const HANDS = [0, 9, 33, 10, 40, 11, 35, 12, 38, 17, 34, 18, 39, 19, 45, 20, 36, 21, 37, 22, 41, 23, 42, 24, 43, 44, 46, 47, 48];
+export const BACKS = [0, 13, 14, 15, 16, 25, 26, 27, 28, 29, 30, 31, 32];
+// もちもの・せなかの絵の大きさ(よこ, たて)
+const IT = { 9: [156, 180], 10: [165, 170], 11: [149, 163], 12: [155, 163], 13: [170, 100], 14: [170, 129], 15: [170, 139], 16: [156, 170], 17: [140, 170], 18: [170, 166], 19: [167, 170], 20: [170, 121], 21: [111, 170], 22: [170, 136], 23: [142, 170], 24: [170, 163], 25: [170, 103], 26: [170, 70], 27: [170, 109], 28: [170, 108], 29: [170, 165], 30: [170, 154], 31: [170, 144], 32: [170, 139], 33: [147, 170], 34: [150, 170], 35: [170, 169], 36: [170, 147], 37: [170, 152], 38: [170, 170], 39: [161, 170], 40: [136, 170], 41: [170, 168], 42: [170, 155], 43: [170, 149], 44: [170, 133], 45: [170, 167], 46: [128, 170], 47: [170, 149], 48: [141, 170] };
 // UFOの絵の、たて÷よこ
 const UFR = [0, .73, .76, .76, .74, .74, .76, .75, .7, .75, .7, .78, .82, .78, .78, .79, .79, .79, .79, .8, .79, .81, .79, .8, .8, .87, .87, .87, .85, .88, .9, .9, .87, .91, .93, .91, .92];
 
@@ -92,6 +97,8 @@ export function lookOf(p) {
     b: clampN(L.b, BODY_COUNT, auto.b),
     ufo: clampN(L.ufo, UFO_COUNT, auto.ufo),
     ex: clampN(L.ex, FACE_COUNT, auto.ex),
+    hand: HANDS.includes(L.hand) ? L.hand : 0,
+    back: BACKS.includes(L.back) ? L.back : 0,
   };
 }
 
@@ -99,10 +106,22 @@ export function lookOf(p) {
 export function alien(look, w) {
   const s = w / 204;
   const box = el("div", { class: "lila-av", style: `width:${w}px;height:${270 * s}px` });
+  const add = (name, x, y, ww) => box.append(pic(name, { style: `left:${x * s}px;top:${y * s}px;width:${ww * s}px` }));
+  if (look.back && IT[look.back]) {
+    const [bw, bh] = IT[look.back];
+    const k = [13, 14, 15, 25, 26, 27, 28].includes(look.back) ? 1.12 : 0.8;
+    const ww = bw * k;
+    add("it" + p2(look.back), 102 - ww / 2 + ({ 29: 36, 16: 34 }[look.back] || 0), ({ 32: 100, 29: 212, 30: 215, 31: 218, 16: 200 }[look.back] || 188) - bh * k / 2, ww);
+  }
   box.append(
     skinImg("b" + p2(look.b), look.skin, { style: `left:0;top:${167 * s}px;width:${204 * s}px` }),
     skinImg("h" + p2(look.h), look.skin, { style: `left:0;top:0;width:${204 * s}px` }),
     pic("fx" + p2(look.ex), { style: `left:0;top:0;width:${204 * s}px` }));
+  if (look.hand && IT[look.hand]) {
+    const [hw, hh] = IT[look.hand];
+    const ww = hw * 0.3;
+    add("it" + p2(look.hand), 143 - ww * 0.38, 214 - hh * 0.3 * 0.62, ww);
+  }
   return box;
 }
 
@@ -142,4 +161,4 @@ export function starArt(club) {
 }
 export const markArt = (n) => A("mk" + p2(n));
 export const growArt = (lv) => A("st" + p2(Math.max(1, Math.min(10, lv))));
-export const partArt = (kind, n, skin) => (kind === "ufo" ? pic("uf" + p2(n)) : kind === "ex" ? pic("fx" + p2(n)) : skinImg((kind === "h" ? "h" : "b") + p2(n), skin));
+export const partArt = (kind, n, skin) => (kind === "hand" || kind === "back" ? (n ? pic("it" + p2(n)) : el("span", { class: "none-item" }, "なし")) : kind === "ufo" ? pic("uf" + p2(n)) : kind === "ex" ? pic("fx" + p2(n)) : skinImg((kind === "h" ? "h" : "b") + p2(n), skin));
