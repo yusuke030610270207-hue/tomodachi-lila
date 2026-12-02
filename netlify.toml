@@ -6,3 +6,10 @@
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache"
+
+# 絵の素材は、スマホに1か月おぼえておいてもらう(開くたびに取り直さないので、表示が軽くなる)
+# 絵を差しかえるときは、ファイルの名前を変えること
+[[headers]]
+  for = "/a/*"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000"
