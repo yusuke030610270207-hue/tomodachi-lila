@@ -622,7 +622,7 @@ function renderList() {
     const W = 112 * k;
     const bw = Math.max(112, 170 * k);
     inner.append(h("button", {
-      type: "button", class: "talk-fb" + (c.unread ? " new" : ""),
+      type: "button", class: "talk-fb" + (i < 5 ? " near" : "") + (c.unread ? " new" : ""),
       style: `left:${x}%;top:${H - u - 70 * k}px;margin-left:${-bw / 2}px;width:${bw}px;z-index:${100 - i};animation-delay:${-i * 0.8}s`,
       "aria-label": convName(c) + (c.unread ? ` あたらしいおはなし${c.unread}件` : ""),
       onclick: () => open(c),

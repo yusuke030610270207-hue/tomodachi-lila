@@ -15,7 +15,7 @@ function el(tag, props, ...kids) {
   kids.flat(Infinity).forEach((c) => { if (c != null && c !== false) e.append(c); });
   return e;
 }
-const pic = (name, props) => el("img", { src: A(name), alt: "", ...(props || {}) });
+const pic = (name, props) => el("img", { src: A(name), alt: "", decoding: "async", draggable: "false", ...(props || {}) });
 
 // はだの色(10色)。絵はクリーム色で描いてあり、ほかの色はその場で色を変える
 export const SKINS = {
@@ -115,7 +115,7 @@ export function ufo(look, W) {
   const av = alien(look, aw);
   av.style.cssText += `;position:absolute;left:${(W - aw) / 2}px;top:${lift + cut - ah * .7}px`;
   seat.append(av);
-  inn.append(seat, pic(a, { class: "body" }), pic(a, { class: "glass" }));
+  inn.append(seat, pic(a, { class: "body" }));
   return el("div", { class: "lila-ufo", style: `width:${W}px` }, inn);
 }
 

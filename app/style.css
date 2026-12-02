@@ -280,7 +280,7 @@ input { font: inherit; color: var(--ink); }
 .lila-ufo img.body { clip-path: inset(47% 0 0 0); }
 .lila-ufo img.glass { clip-path: inset(0 0 53% 0); opacity: 0.25; }
 .lila-ufo .seat { position: absolute; left: 0; right: 0; overflow: hidden; }
-.lila-bdg { position: relative; width: 30px; height: 30px; flex: none; color: #7a4700; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding-top: 3px; z-index: 2; filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.9)); }
+.lila-bdg { position: relative; width: 30px; height: 30px; flex: none; color: #7a4700; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding-top: 3px; z-index: 2; }
 .lila-bdg::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 40% 35%, #fffbe0, #ffe27a 45%, #f6b93b); clip-path: polygon(50% 2%, 62% 34%, 97% 36%, 69% 57%, 80% 92%, 50% 72%, 20% 92%, 31% 57%, 3% 36%, 38% 34%); }
 @keyframes lila-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-6px) rotate(2deg); } }
 @keyframes lila-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
@@ -294,10 +294,12 @@ input { font: inherit; color: var(--ink); }
 .talk-sky { position: relative; flex: 1; min-height: 0; background-size: cover; background-position: center; background-color: #b9a8ee; overflow: hidden; }
 .talk-scroll { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .talk-float-in { position: relative; }
-.talk-fb { position: absolute; display: flex; flex-direction: column; align-items: center; animation: lila-float 5.5s ease-in-out infinite; }
+.talk-fb { position: absolute; display: flex; flex-direction: column; align-items: center; }
+.talk-fb.near { animation: lila-float 5.5s ease-in-out infinite; will-change: transform; }
+.talk-fb .lila-ufo-in { animation: none; }
 .talk-fb-ic { position: relative; }
 .talk-fb-ic .lila-bdg { position: absolute; top: -10px; right: -12px; }
-.talk-fb.new .talk-fb-ic { filter: drop-shadow(0 0 6px #ffefc0); }
+.talk-fb.new .talk-fb-ic::before { content: ""; position: absolute; left: 50%; top: 55%; width: 150%; height: 130%; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 244, 200, 0.75), rgba(255, 244, 200, 0)); pointer-events: none; }
 .talk-fb-n { margin-top: 4px; max-width: 100%; font-weight: 700; color: #fff; text-shadow: 0 1px 5px rgba(60, 40, 140, 0.95), 0 0 2px rgba(60, 40, 140, 0.9); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .talk-fb-t { color: #fff; text-shadow: 0 1px 4px rgba(60, 40, 140, 0.95), 0 0 2px rgba(60, 40, 140, 0.9); }
 .ufo-group { position: relative; }
